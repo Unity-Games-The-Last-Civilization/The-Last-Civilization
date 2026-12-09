@@ -14,7 +14,7 @@ namespace C3TreasurePuzzle
         private bool restarting;
         private static C3CompletionScreen active;
         public bool Visible => visible;
-        public static bool BlocksGameplayInputThisFrame => active != null && active.visible;
+        public static bool BlocksGameplayInputThisFrame => C3ExitTrigger.TransitionActive || (active != null && active.visible);
         public string PartsText => progress == null ? "0/3" : progress.CollectedCount + "/" + C3TreasureProgress.RequiredCount;
         public int PuzzleAttempts => puzzle == null ? 0 : puzzle.SubmissionCount;
         public float PlaySeconds => device == null ? 0f : device.ElapsedSeconds;
@@ -34,20 +34,14 @@ namespace C3TreasurePuzzle
             if (device == null) device = GetComponent<C3DeviceState>();
         }
 
-        private void OnEnable()
-        {
-            if (device != null) device.Completed += Show;
-        }
-
         private void OnDisable()
         {
-            if (device != null) device.Completed -= Show;
             if (active == this) active = null;
         }
 
         public void Show()
         {
-            if (visible || device == null || !device.LevelCompleted) return;
+            if (visible || C3ExitTrigger.TransitionActive || device == null || !device.LevelCompleted) return;
             visible = true;
             active = this;
             PlayerCursor.LockState = CursorLockMode.None;

@@ -4,6 +4,7 @@ using C3TreasurePuzzle;
 using SDGAdventure.SharedPlayer;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.InputSystem;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 
@@ -15,7 +16,7 @@ namespace SDGAdventure.Level03StoryV2
     public sealed class SDGLevel03StoryV2Controller : MonoBehaviour
     {
         public const string PatchVersion = "V2.6.2-R5.0";
-        private enum Screen { Hidden, Calibration, Trace, Allocation, Assembly }
+        private enum Screen { Hidden, Calibration, Trace, Allocation, Assembly, Terminal }
         private enum Quest { Explore, Grid1, Grid2, Grid3, Production, Weapon, Range, Exit }
         private const float RailWidth = 1070f;
         // R4.1 timing challenge: each success narrows the target and raises the needle speed.
@@ -99,7 +100,15 @@ namespace SDGAdventure.Level03StoryV2
         private Vector2[] smoothTrace;
         // R3: arc-length windows are independent of spline sampling density.
         private float[] traceArcLengths;
-        private GameObject traceDebugOverlay;
+        private C3GridTerminal terminal;
+        private Text traceTimer, pipeHistory;
+        private double traceStarted;
+        private static Vector2 PointerPosition => Mouse.current != null ? Mouse.current.position.ReadValue() : (Vector2)Input.mousePosition;
+        private static bool PointerPressed => Mouse.current != null ? Mouse.current.leftButton.wasPressedThisFrame : Input.GetMouseButtonDown(0);
+        private static bool PointerHeld => Mouse.current != null ? Mouse.current.leftButton.isPressed : Input.GetMouseButton(0);
+        private long TraceMilliseconds => (long)((Time.realtimeSinceStartupAsDouble-traceStarted)*1000.0);
+        private static string PipeTime(long ms) => $"{ms/60000:00}:{ms/1000%60:00}.{ms%1000:000}";
+
         private int traceStepIndex;
         private Vector2 lastTraceCursor;
         private Text traceProgressText;
@@ -111,12 +120,11 @@ namespace SDGAdventure.Level03StoryV2
         private Text targetStatus;
         private float nextTargetRetry;
         private readonly List<Material> targetMaterials = new List<Material>();
-        private Text header, task, stage, details, feedback, action, loadText;
+        private Text header, stage, details, feedback, action, loadText;
         private Button actionButton;
         private GameObject[] loadRows = new GameObject[4];
         private Text[] loadLabels = new Text[4];
         private readonly bool[] enabledLoads = new bool[4];
-        private readonly List<GameObject> sceneVisuals = new List<GameObject>();
         private readonly List<Light> originalLights = new List<Light>();
         private readonly List<float> originalIntensities = new List<float>();
         private Color oldAmbient;
@@ -152,10 +160,15 @@ namespace SDGAdventure.Level03StoryV2
         private bool formerVisible;
         private AudioSource audio;
         private AudioClip blip;
-        private float feedbackUntil;
-        private string transientFeedback = "";
 
-        public bool ExitUnlocked { get { return gridComplete && completedTargets >= TargetCount; } }
+        public bool ExitUnlocked => device && device.CanLeave;
+        private GameObject terminalMenu;
+        private readonly Text[] simulationStates = new Text[3];
+        private int closedFrame = -1;
+        private static readonly string[] SimulationNames = { "電網①　電壓校準", "電網②　管道導通", "電網③　垃圾分類供能" };
+        private static readonly string[] SimulationRules = {
+            "在指示桿進入目標時按空白鍵或左鍵", "按住滑鼠左鍵，沿管線中央描線", "拖曳垃圾分類，再為必要設備分配電力"
+        };
 
         private void Awake()
         {
@@ -163,6 +176,9 @@ namespace SDGAdventure.Level03StoryV2
             // A C3-owned delegate bridge avoids assembly-definition circular references.
             C3StoryV2Hooks.ExitCheck = () => ExitUnlocked;
             C3StoryV2Hooks.CraftCheck = () => TryInterceptCraft();
+            C3StoryV2Hooks.TaskGuidance = CurrentTaskGuidance;
+            C3StoryV2Hooks.OpenTerminal = () => { if (ExitUnlocked) OpenPanel(Screen.Terminal); };
+            C3StoryV2Hooks.PanelBlocksInput = () => screen != Screen.Hidden || closedFrame == Time.frameCount;
         }
 
         private void Start()
@@ -184,8 +200,12 @@ namespace SDGAdventure.Level03StoryV2
             audio.playOnAwake=false; audio.spatialBlend=0f; audio.volume=.15f;
             blip = Tone();
             if (device.FactoryState == C3FactoryState.Running) FactoryRunning();
-            RefreshTask();
             Debug.Log("[SDG Story V2.6.2 R4.2] BOOT OK: reference-style HUD skin + truly dynamic pointer/goal + 3-stage challenge + shared R4 live tube.");
+        }
+
+        private void OnDisable()
+        {
+            if (terminal && terminal.EventCamera) terminal.EndView();
         }
 
         private void OnDestroy()
@@ -216,6 +236,9 @@ namespace SDGAdventure.Level03StoryV2
             {
                 C3StoryV2Hooks.ExitCheck = null;
                 C3StoryV2Hooks.CraftCheck = null;
+                C3StoryV2Hooks.TaskGuidance = null;
+                C3StoryV2Hooks.OpenTerminal = null;
+                C3StoryV2Hooks.PanelBlocksInput = null;
                 SDGLevel03StoryV2Bridge.Bind(null);
             }
         }
@@ -228,13 +251,19 @@ namespace SDGAdventure.Level03StoryV2
                 viewportAt=Time.unscaledTime+1f;
                 FindPlayerCamera();
             }
+            if (terminal && terminal.EventCamera && !terminal.Ready) return;
+            if (screen != Screen.Hidden && screen != Screen.Assembly &&
+                (Keyboard.current != null ? Keyboard.current.escapeKey.wasPressedThisFrame : Input.GetKeyDown(KeyCode.Escape)))
+            {
+                if (screen==Screen.Terminal) ClosePanel();
+                else ShowScreen(Screen.Terminal);
+                return;
+            }
             if (screen == Screen.Calibration) TickCalibration();
             if (screen == Screen.Trace) TickTrace();
             if (screen == Screen.Hidden)
             {
-                if (waitingForScreen && device.FactoryState == C3FactoryState.Running && CanOpenPanel())
-                { waitingForScreen=false; OpenPanel(Screen.Calibration); }
-                if (gridComplete && Time.unscaledTime >= scanAt)
+                if (device.HiddenQuestUnlocked && Time.unscaledTime >= scanAt)
                 { scanAt=Time.unscaledTime+.4f; CheckProductionAndWeapon(); }
                 // No F8 action is needed. The target course deploys itself.
             }
@@ -244,17 +273,14 @@ namespace SDGAdventure.Level03StoryV2
                 {nextTargetRetry=Time.unscaledTime+1.0f;DeployAllFloatingTargets();}
                 UpdateTarget();
             }
-            if (Time.unscaledTime >= feedbackUntil && transientFeedback.Length > 0)
-            { transientFeedback=""; RefreshTask(); }
         }
 
         private void FactoryRunning()
         {
-            if (runningNotified || gridComplete) return;
+            if (runningNotified) return;
             runningNotified=true;
-            quest=Quest.Grid1;
-            waitingForScreen=true;
-            RefreshTask();
+            waitingForScreen=false;
+            ApplyFactoryLighting();
         }
 
         private void FindPlayerCamera()
@@ -277,9 +303,8 @@ namespace SDGAdventure.Level03StoryV2
                 flashlight=g.AddComponent<Light>();
                 flashlight.type=LightType.Spot;flashlight.range=13f;flashlight.spotAngle=56f;
                 flashlight.intensity=2.0f;flashlight.shadows=LightShadows.None;
-                sceneVisuals.Add(g);
             }
-            ApplyLighting(gridComplete ? 3 : (quest==Quest.Grid1 ? 0 : quest==Quest.Grid2 ? 1 : quest==Quest.Grid3 ? 2 : 0));
+            ApplyFactoryLighting();
         }
 
         private void BuildAtmosphere()
@@ -293,46 +318,23 @@ namespace SDGAdventure.Level03StoryV2
                 originalIntensities.Add(light.intensity);
             }
             lightingSaved=true;
-            // Four inexpensive emissive markers: console + first 3 quest items.
-            CreateRedMarker(console.transform.position + Vector3.up*1.4f);
-            int count=0;
-            foreach (C3CollectiblePart part in FindObjectsOfType<C3CollectiblePart>())
-            {
-                if (!part || count>=3) break;
-                CreateRedMarker(part.transform.position + Vector3.up*.45f);
-                count++;
-            }
-            ApplyLighting(0);
+            ApplyFactoryLighting();
         }
-        private void CreateRedMarker(Vector3 pos)
-        {
-            GameObject g=GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            g.name="StoryV2_RedFaultLED";
-            g.transform.position=pos;
-            if(g.scene != gameObject.scene) SceneManager.MoveGameObjectToScene(g,gameObject.scene);
-            g.transform.localScale=Vector3.one*.11f;
-            Collider col=g.GetComponent<Collider>();if(col) Destroy(col);
-            Renderer r=g.GetComponent<Renderer>();
-            Shader s=Shader.Find("Unlit/Color");
-            if(s) {Material m=new Material(s);m.color=Red;r.material=m;}
-            sceneVisuals.Add(g);
-        }
-        private void ApplyLighting(int phase)
+        private void ApplyFactoryLighting()
         {
             if (!lightingSaved) return;
-            float factor=phase==0?.025f:phase==1?.24f:phase==2?.48f:1f;
+            bool powered = device && device.FactoryState >= C3FactoryState.Running;
+            float factor=powered ? 1f : .025f;
             RenderSettings.ambientLight=Color.Lerp(new Color(.006f,.008f,.012f),oldAmbient,factor);
             RenderSettings.ambientIntensity=Mathf.Lerp(.015f,oldAmbientIntensity,factor);
             for(int i=0;i<originalLights.Count;i++)
                 if(originalLights[i]) originalLights[i].intensity=originalIntensities[i]*factor;
             if(viewCamera)
             {
-                viewCamera.clearFlags=phase==0?CameraClearFlags.SolidColor:oldClear;
-                viewCamera.backgroundColor=phase==0?new Color(.006f,.01f,.018f):oldCameraBackground;
+                viewCamera.clearFlags=!powered?CameraClearFlags.SolidColor:oldClear;
+                viewCamera.backgroundColor=!powered?new Color(.006f,.01f,.018f):oldCameraBackground;
             }
-            if(flashlight) flashlight.enabled=phase<3;
-            foreach(GameObject g in sceneVisuals)
-                if(g && g.name=="StoryV2_RedFaultLED") g.SetActive(phase<3);
+            if(flashlight) flashlight.enabled=!powered;
         }
 
         private bool CanOpenPanel()
@@ -345,17 +347,34 @@ namespace SDGAdventure.Level03StoryV2
         private void OpenPanel(Screen mode)
         {
             if (panel == null || screen!=Screen.Hidden || !CanOpenPanel()) return;
+            if (mode==Screen.Terminal)
+            {
+                terminal=FindFirstObjectByType<C3GridTerminal>();
+                if (!viewCamera) FindPlayerCamera();
+                if (!terminal || !terminal.BeginView(viewCamera,panelRect,FinishClosePanel)) return;
+                sortingEnergy.SetScreenCamera(viewCamera);
+            }
             formerLock=PlayerCursor.LockState;formerVisible=Cursor.visible;
             PlayerInputService service=PlayerInputService.Instance;
             wasGameplayContext=service != null && service.Context==PlayerInputContext.Gameplay;
             if(service!=null) service.SetContext(PlayerInputContext.UI);
             PlayerCursor.LockState=CursorLockMode.None; Cursor.visible=true;
-            screen=mode;panel.SetActive(true);
+            panel.SetActive(true);
+            ShowScreen(mode);
+        }
+
+        private void ShowScreen(Screen mode)
+        {
+            tracing=false;
+            screen=mode;
+            panel.GetComponent<Image>().color=mode==Screen.Terminal ? new Color(Navy.r,Navy.g,Navy.b,1f) : Navy;
             ResetElements();
             if(mode==Screen.Calibration) ShowCalibration();
             else if(mode==Screen.Trace) ShowTrace();
             else if(mode==Screen.Allocation) ShowAllocation();
             else if(mode==Screen.Assembly) ShowAssembly();
+            else if(mode==Screen.Terminal) ShowTerminal();
+            if (terminal && terminal.EventCamera) terminal.FitContent();
         }
         private void RestoreInput()
         {
@@ -368,10 +387,18 @@ namespace SDGAdventure.Level03StoryV2
         private void ClosePanel()
         {
             if(screen==Screen.Hidden) return;
+            if (terminal && terminal.EventCamera) { terminal.LeaveView(); return; }
+            FinishClosePanel();
+        }
+
+        private void FinishClosePanel()
+        {
+            if (sortingEnergy) sortingEnergy.SetScreenCamera(null);
+            closedFrame=Time.frameCount;
+            tracing=false;
             if(panel)panel.SetActive(false);
             if(assemblyPreview)assemblyPreview.SetVisible(false);
             if(sortingEnergy)sortingEnergy.Hide();
-            if(task)task.gameObject.SetActive(true);
             screen=Screen.Hidden;
             RestoreInput();
         }
@@ -382,7 +409,7 @@ namespace SDGAdventure.Level03StoryV2
             header.gameObject.SetActive(true);
             stage.gameObject.SetActive(true);
             details.gameObject.SetActive(true);
-            feedback.gameObject.SetActive(true);
+            feedback.gameObject.SetActive(screen==Screen.Assembly);
             for(int i=0;i<loadRows.Length;i++)if(loadRows[i])loadRows[i].SetActive(false);
             traceArea.gameObject.SetActive(false);
             if(assemblyPreview)assemblyPreview.SetVisible(false);
@@ -398,7 +425,8 @@ namespace SDGAdventure.Level03StoryV2
             if(actionButton)actionButton.gameObject.SetActive(false);
             if(loadBar) loadBar.parent.gameObject.SetActive(false);
             if(loadText) loadText.gameObject.SetActive(false);
-            transientFeedback="";
+
+            if(terminalMenu)terminalMenu.SetActive(false);
             feedback.text="";
         }
         private void SetAction(string name, Action onPress)
@@ -415,7 +443,6 @@ namespace SDGAdventure.Level03StoryV2
             header.gameObject.SetActive(false);
             stage.gameObject.SetActive(false);
             details.gameObject.SetActive(false);
-            feedback.gameObject.SetActive(false);
             calibrationRoot.SetActive(true);
             needle.parent.gameObject.SetActive(true);
             calibrationRound=0;
@@ -423,7 +450,6 @@ namespace SDGAdventure.Level03StoryV2
             calibrationResumeAt=0f;
             calibrationAdvanceAfterPause=false;
             ConfigureCalibrationRound();
-            quest=Quest.Grid1;RefreshTask();
         }
         private void ConfigureCalibrationRound()
         {
@@ -447,26 +473,35 @@ namespace SDGAdventure.Level03StoryV2
         }
         private void TickCalibration()
         {
+            bool clicked=PointerPressed && RectTransformUtility.RectangleContainsScreenPoint(panelRect,PointerPosition,viewCamera);
+            var keys=Keyboard.current;
+            AdvanceCalibration(Time.unscaledDeltaTime,clicked,keys!=null ?
+                keys.spaceKey.wasPressedThisFrame || keys.enterKey.wasPressedThisFrame :
+                Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return));
+        }
+
+        private void AdvanceCalibration(float deltaTime,bool clicked,bool pressedKey)
+        {
             if(Time.unscaledTime<calibrationResumeAt)return;
             if(calibrationAdvanceAfterPause)
             {
                 ConfigureCalibrationRound();
                 return;
             }
-            pulseTime+=Time.unscaledDeltaTime*CalibrationSpeeds[calibrationRound];
+            pulseTime+=deltaTime*CalibrationSpeeds[calibrationRound];
             float pos=Mathf.PingPong(pulseTime,1f);
             float x=(pos-.5f)*RailWidth;
             needle.anchoredPosition=new Vector2(x,0f);
             // Buttons in the top-right corner are interactive; do not count those clicks as misses.
-            if(Input.GetMouseButtonDown(0) && calibrationRoot)
+            if(clicked && calibrationRoot)
             {
                 Vector2 local;
                 if(RectTransformUtility.ScreenPointToLocalPointInRectangle(
-                    calibrationRoot.GetComponent<RectTransform>(),Input.mousePosition,null,out local) &&
+                    calibrationRoot.GetComponent<RectTransform>(),PointerPosition,viewCamera,out local) &&
                     local.x>525f && local.y>288f) return;
             }
             // The rod's center line (anchoredPosition.x) is compared with the visible goal's real width.
-            if(Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return))
+            if(clicked || pressedKey)
             {
                 bool hit=Mathf.Abs(x-targetZone.anchoredPosition.x)<=targetZone.sizeDelta.x*.5f;
                 if(hit)
@@ -475,8 +510,7 @@ namespace SDGAdventure.Level03StoryV2
                     calibrationRound++;
                     if(calibrationRound>=CalibrationRoundCount)
                     {
-                        quest=Quest.Grid2;ApplyLighting(1);
-                        screen=Screen.Trace;ResetElements();ShowTrace();
+                        CompleteSimulation(Screen.Calibration);
                         return;
                     }
                     calibrationFeedback.text="校準成功！下一回合目標更窄、更難。";
@@ -512,7 +546,6 @@ namespace SDGAdventure.Level03StoryV2
             header.gameObject.SetActive(false);
             stage.gameObject.SetActive(false);
             details.gameObject.SetActive(false);
-            feedback.transform.SetAsLastSibling();
             traceArea.gameObject.SetActive(true);
             if(r4TubeImage != null)
             {
@@ -530,8 +563,7 @@ namespace SDGAdventure.Level03StoryV2
             if(shortCircuitFx)shortCircuitFx.ResetEffect();
             if(energyStream)energyStream.SetPlayerState(false,0f);
             earliestNextTrace=Time.unscaledTime;
-            if(traceDebugOverlay)traceDebugOverlay.SetActive(false);
-            quest=Quest.Grid2;RefreshTask();
+            traceTimer.text="目前耗時 00:00.000";
         }
         private int ClosestTracePoint(Vector2 p, out float nearest)
         {
@@ -567,28 +599,33 @@ namespace SDGAdventure.Level03StoryV2
 
         private void TickTrace()
         {
-            // F9 shows the SAME path used to render the actual tube and test collisions.
-            if(Input.GetKeyDown(KeyCode.F9) && traceDebugOverlay)
-                traceDebugOverlay.SetActive(!traceDebugOverlay.activeSelf);
+            if (tracing) traceTimer.text="目前耗時 "+PipeTime(TraceMilliseconds);
             if(traceGraphic)traceGraphic.AdvancePulse(Time.unscaledTime);
             if(Time.unscaledTime<earliestNextTrace)return;
             Vector2 pos;
             if(!RectTransformUtility.ScreenPointToLocalPointInRectangle(traceArea,
-                Input.mousePosition,null,out pos))return;
+                PointerPosition,viewCamera,out pos))return;
+            TracePointer(pos,PointerPressed,PointerHeld);
+        }
+
+        private void TracePointer(Vector2 pos,bool pressed,bool held)
+        {
             if(tracing)marker.anchoredPosition=pos;
             if(!tracing)
             {
                 // Start must be within the same tolerance used during tracing.
-                if(Vector2.Distance(pos,smoothTrace[0])<=PathTolerance && Input.GetMouseButtonDown(0))
+                if(Vector2.Distance(pos,smoothTrace[0])<=PathTolerance && pressed)
                 {
+                    traceStarted=Time.realtimeSinceStartupAsDouble;
+                    traceTimer.text="目前耗時 00:00.000";
                     tracing=true;traceStepIndex=0;lastTraceCursor=pos;
                     if(energyStream)energyStream.SetPlayerState(true,0f);
                     marker.anchoredPosition=pos;
-                    feedback.text="電流導通中 · 維持按住左鍵";
+                    if(traceProgressText)traceProgressText.text="導通進度　0%";
                 }
                 return;
             }
-            if(!Input.GetMouseButton(0))
+            if(!held)
             {
                 // Releasing the mouse is not a wall collision: cancel without false sparks.
                 tracing=false;traceStepIndex=0;
@@ -619,8 +656,8 @@ namespace SDGAdventure.Level03StoryV2
                         " connectedIndex="+idx+" globalIndex="+globalIndex+
                         " tolerance="+PathTolerance.ToString("F1"));
                     FailTrace(reason=="DISCONNECTED_PATH" ?
-                        "電流偏離目前管線段；按 F9 顯示判定中心線。" :
-                        "超出判定中心線範圍；按 F9 檢查是否與圖片對齊。",sample);
+                        "電流偏離目前管線段。" :
+                        "電流碰到管壁。",sample);
                     return;
                 }
                 localIndex=Mathf.Max(localIndex,idx);
@@ -635,8 +672,8 @@ namespace SDGAdventure.Level03StoryV2
             if(traceStepIndex>=smoothTrace.Length-8 && Vector2.Distance(pos,smoothTrace[smoothTrace.Length-1])<22f)
             {
                 tracing=false;
-                quest=Quest.Grid3;ApplyLighting(2);
-                screen=Screen.Allocation;ResetElements();ShowAllocation();
+                device.RecordPipeTime(Math.Max(1L,TraceMilliseconds));
+                CompleteSimulation(Screen.Trace);
             }
         }
         private void FailTrace(string message,Vector2 at)
@@ -644,7 +681,6 @@ namespace SDGAdventure.Level03StoryV2
             tracing=false;traceStepIndex=0;
             if(energyStream)energyStream.SetPlayerState(false,0f);
             earliestNextTrace=Time.unscaledTime+.7f;
-            feedback.text=message;
             if(audio&&blip)audio.PlayOneShot(blip);
             if(traceGraphic)traceGraphic.Progress=0f;
             if(traceProgressText)traceProgressText.text="短路："+message+"　請從左側重新開始。";
@@ -665,34 +701,94 @@ namespace SDGAdventure.Level03StoryV2
             header.gameObject.SetActive(false);
             stage.gameObject.SetActive(false);
             details.gameObject.SetActive(false);
-            feedback.gameObject.SetActive(false);
             if(!sortingEnergy)
                 throw new InvalidOperationException("R5 sorting energy game was not constructed.");
             sortingEnergy.Begin();
-            if(task)task.gameObject.SetActive(false);
-            quest=Quest.Grid3;RefreshTask();
         }
         private void CompleteSortingEnergy()
         {
-            // Only the live sorting game's checked supply path may reach this callback.
-            if(screen!=Screen.Allocation || gridComplete)return;
-            gridComplete=true;
-            ApplyLighting(3);
-            quest=Quest.Production;
-            ClosePanel();
-            Toast("垃圾分類發電成功！電網③ 已供電。返回資源處理控制台啟動產線，再取得三種組裝材料。",8f);
-            RefreshTask();
+            CompleteSimulation(Screen.Allocation);
+        }
+
+        private void CompleteSimulation(Screen game)
+        {
+            if (screen != game || !ExitUnlocked) return;
+            int index=(int)game-(int)Screen.Calibration;
+            bool wasUnlocked=device.HiddenQuestUnlocked;
+            device.RecordSimulation(index);
+            gridComplete=device.HiddenQuestUnlocked; // Original V5 save receipt.
+            if (gridComplete && !wasUnlocked)
+            {
+                quest=Quest.Production;
+                Toast("隱藏任務已解鎖，請按 P 查看任務。",6f,true);
+            }
+            ShowScreen(Screen.Terminal);
+        }
+
+        private void ShowTerminal()
+        {
+            header.text="工廠電網模擬終端";
+            int count=0;
+            if (!terminalMenu)
+            {
+                terminalMenu=new GameObject("Simulation selection",typeof(RectTransform));
+                var root=(RectTransform)terminalMenu.transform;
+                root.SetParent(panelRect,false);
+                root.anchorMin=Vector2.zero;root.anchorMax=Vector2.one;
+                root.offsetMin=root.offsetMax=Vector2.zero;
+                for (int i=0;i<3;i++)
+                {
+                    int index=i;
+                    float y=105f-i*110f;
+                    var row=MakeButton("Simulation "+(i+1),root,new Vector2(710,i==1?126:76),
+                        new Vector2(0,y),"",()=> { if (screen==Screen.Terminal && terminal.Ready) ShowScreen((Screen)((int)Screen.Calibration+index)); });
+                    var title=row.GetComponentInChildren<Text>();
+                    title.text=SimulationNames[i];
+                    title.alignment=TextAnchor.MiddleLeft;
+                    title.rectTransform.sizeDelta=new Vector2(460,35);
+                    title.rectTransform.anchoredPosition=new Vector2(-100,i==1?42:15);
+                    var description=Label("Instructions",row.transform,SimulationRules[i],16,Color.white,
+                        new Vector2(.5f,.5f),new Vector2(.5f,.5f),new Vector2(460,30),new Vector2(-100,i==1?15:-17));
+                    description.alignment=TextAnchor.MiddleLeft;
+                    if (i==1)
+                    {
+                        pipeHistory=Label("Pipe completion times",row.transform,"",17,Teal,new Vector2(.5f,.5f),
+                            new Vector2(.5f,.5f),new Vector2(460,50),new Vector2(-100,-27));
+                        pipeHistory.alignment=TextAnchor.MiddleLeft;
+                    }
+                    simulationStates[i]=Label("Status",row.transform,"",18,Teal,new Vector2(1f,.5f),
+                        new Vector2(1f,.5f),new Vector2(175,40),new Vector2(-20,0));
+                    simulationStates[i].alignment=TextAnchor.MiddleRight;
+                }
+                MakeButton("Leave terminal",root,new Vector2(280,48),new Vector2(0,-224),"離開終端　 ESC",ClosePanel);
+            }
+            terminalMenu.SetActive(true);
+            for (int i=0;i<3;i++)
+            {
+                bool done=(device.SimulationMask & (1<<i))!=0;
+                if (done) count++;
+                simulationStates[i].text=done?"已完成　·　重玩":"未完成　·　進入";
+            }
+            pipeHistory.text="上次完成時間："+(device.HasPipeTime?PipeTime(device.LastPipeMilliseconds):"尚無紀錄")+
+                "\n最佳完成時間："+(device.HasPipeTime?PipeTime(device.BestPipeMilliseconds):"尚無紀錄");
+            stage.text="彩蛋完成　"+count+" / 3";
+            details.gameObject.SetActive(false);
+            stage.text+="　　 隱藏槍枝任務　"+(device.HiddenQuestUnlocked?"已解鎖":"未解鎖");
         }
 
         public bool TryInterceptCraft()
         {
             // Called from the ORIGINAL EcoAdventureRuntime.CraftWeapon() after its
             // normal power/material checks and before any material is consumed.
-            if (device == null || device.FactoryState != C3FactoryState.Running || assemblyAuthorized) return false;
-            if (!gridComplete) { Toast("請先完成三階段電網修復，再使用回收材料組裝武器。",5f); return true; }
+            if (!device || !device.HiddenQuestUnlocked || !device.CanLeave)
+            { Toast("工作台尚未解鎖。",4f,true); return true; }
+            if (assemblyAuthorized) return false;
+            var line=device.GetComponent<C3RecyclingLine>();
+            if (!line || !line.FirstProductionCollected)
+            { Toast("請先在控制台啟動回收產線，等待三批成品到位。",5f,true); return true; }
             if (screen==Screen.Assembly) return true;
             if(screen!=Screen.Hidden || !CanOpenPanel())
-            {Toast("請先關閉其他視窗再使用工作台。",3f);return true;}
+            {Toast("請先關閉其他視窗再使用工作台。",3f, true);return true;}
             assemblyStage=0;
             assemblyOpen=true;
             if(assemblyPreview)assemblyPreview.ResetParts();
@@ -740,6 +836,7 @@ namespace SDGAdventure.Level03StoryV2
         }
         private void FinishAssembly()
         {
+            if (screen!=Screen.Assembly || assemblyStage!=3 || !device.HiddenQuestUnlocked) return;
             assemblyAuthorized=true;
             ClosePanel();
             EcoAdventureRuntime runtime=EcoAdventureRuntime.Instance;
@@ -747,27 +844,25 @@ namespace SDGAdventure.Level03StoryV2
             assemblyAuthorized=false;
             assemblyOpen=false;
             if(ok) {Toast("雷射槍已入背包！三個半空中的靶標正在自動部署，不用按 F8。",7f);CheckProductionAndWeapon();}
-            else Toast("武器組裝未成功：檢查材料與背包，返回工作台可重新組裝。",6f);
+            else Toast("武器組裝未成功：檢查材料與背包，返回工作台可重新組裝。",6f, true);
         }
         private void CheckProductionAndWeapon()
         {
             if(quest==Quest.Exit || quest==Quest.Range) return;
             EcoAdventureRuntime runtime=EcoAdventureRuntime.Instance;
             if(runtime==null) return;
-            if(runtime.Has(EcoAdventureRuntime.WeaponId))
+            if(runtime.weaponCrafted)
             {
                 quest=Quest.Range;
                 completedTargets=0;
                 rangePlaced=false;
                 for(int i=0;i<TargetCount;i++)targetCompleted[i]=false;
-                RefreshTask();
                 if(targetStatus)targetStatus.transform.parent.gameObject.SetActive(true);
                 DeployAllFloatingTargets();
             }
             else
             {
                 quest=Quest.Production;
-                RefreshTask();
             }
         }
         private Material TargetMaterial(Color color)
@@ -872,63 +967,64 @@ namespace SDGAdventure.Level03StoryV2
                 if(targetObjects[i])Destroy(targetObjects[i]);
                 targetHomes[i]=candidatePositions[i];
                 targetDirections[i]=Vector3.Cross(Vector3.up,chosenForward).normalized;
-                GameObject target=new GameObject("V23_AUTO_AIRBORNE_LASER_TARGET_"+(i+1));
-                if(target.scene!=gameObject.scene)SceneManager.MoveGameObjectToScene(target,gameObject.scene);
-                target.transform.position=candidatePositions[i];
-                target.transform.rotation=Quaternion.LookRotation(-chosenForward,Vector3.up);
-                Material active=TargetMaterial(i==2?Lime:(i==1?new Color(.15f,.68f,1f):Teal));
-                Material white=TargetMaterial(new Color(.89f,.98f,1f));
-                TargetRing(target.transform,"OUTER floating circle",.84f,.12f,active);
-                TargetRing(target.transform,"INNER visible crosshair ring",.55f,.07f,white);
-                TargetRing(target.transform,"CENTER energy ring",.32f,.045f,active);
-                GameObject core=GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                core.name="V23 SHOOT THE CORE WITH REAL QUANTUM RIFLE";
-                core.transform.SetParent(target.transform,false);
-                core.transform.localScale=Vector3.one*.76f;
-                Renderer rr=core.GetComponent<Renderer>();if(rr)rr.sharedMaterial=active;
-                SDGLevel03PracticeTarget hit=target.AddComponent<SDGLevel03PracticeTarget>();
-                hit.Owner=this;
-                targetObjects[i]=target;targetScripts[i]=hit;
+                CreateFloatingTarget(i,chosenForward);
             }
             rangeStarted=Time.unscaledTime;
             rangePlaced=true;
             if(targetStatus)targetStatus.text="三個懸浮靶已自動出現！瞄準空中發光圓環的中心射擊：0 / 3（不用 F8）";
             Debug.Log("[SDG Story V2.3] AUTO RANGE DEPLOYED: three airborne targets at "+
                 candidatePositions[0]+" | "+candidatePositions[1]+" | "+candidatePositions[2]);
-            RefreshTask();
+        }
+        private void CreateFloatingTarget(int i,Vector3 forward)
+        {
+            GameObject target=new GameObject("V23_AUTO_AIRBORNE_LASER_TARGET_"+(i+1));
+            if(target.scene!=gameObject.scene)SceneManager.MoveGameObjectToScene(target,gameObject.scene);
+            target.transform.position=targetHomes[i];
+            target.transform.rotation=Quaternion.LookRotation(-forward,Vector3.up);
+            Material active=TargetMaterial(i==2?Lime:(i==1?new Color(.15f,.68f,1f):Teal));
+            Material white=TargetMaterial(new Color(.89f,.98f,1f));
+            TargetRing(target.transform,"OUTER floating circle",.84f,.12f,active);
+            TargetRing(target.transform,"INNER visible crosshair ring",.55f,.07f,white);
+            TargetRing(target.transform,"CENTER energy ring",.32f,.045f,active);
+            GameObject core=GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            core.name="V23 SHOOT THE CORE WITH REAL QUANTUM RIFLE";
+            core.transform.SetParent(target.transform,false);
+            core.transform.localScale=Vector3.one*.76f;
+            Renderer rr=core.GetComponent<Renderer>();if(rr)rr.sharedMaterial=active;
+            SDGLevel03PracticeTarget hit=target.AddComponent<SDGLevel03PracticeTarget>();
+            hit.Owner=this;
+            targetObjects[i]=target;targetScripts[i]=hit;
         }
         // Explicit world-save reconciliation: runtime targets are built in quest flow,
         // not stored as prefab scene instances. Rebuild them before play resumes.
         public void RebuildRangeAfterSaveV5()
         {
+            // V5 recorded whole-grid completion, and the old sequential quest proves
+            // preceding rounds. Running alone proves no simulation success.
+            int legacyCount=gridComplete ? 3 : quest==Quest.Grid3 ? 2 : quest==Quest.Grid2 ? 1 : 0;
+            for (int i=0;i<legacyCount;i++) device.RecordSimulation(i);
+            if (quest>=Quest.Grid1 && quest<=Quest.Grid3) quest=Quest.Explore;
+            if (waitingForScreen) waitingForScreen=false; // Clear a pending legacy auto-launch.
             if (quest == Quest.Range && rangePlaced)
             {
-                bool[] savedDone = (bool[])targetCompleted.Clone();
-                Vector3[] savedHomes = (Vector3[])targetHomes.Clone();
-                Vector3[] savedDirections = (Vector3[])targetDirections.Clone();
-                if (!viewCamera) FindPlayerCamera();
-                rangePlaced = false;
-                DeployAllFloatingTargets();
-                if (!rangePlaced)
-                    throw new InvalidOperationException("無法復原第三關的射擊目標：未找到可部署的玩家位置。");
-                for (int i = 0; i < TargetCount; ++i)
+                for (int i=0;i<TargetCount;i++)
                 {
-                    targetCompleted[i] = savedDone[i];
-                    targetHomes[i] = savedHomes[i];
-                    targetDirections[i] = savedDirections[i];
-                    if (savedDone[i])
+                    if (targetCompleted[i])
                     {
                         if (targetObjects[i]) Destroy(targetObjects[i]);
-                        targetObjects[i] = null;
-                        targetScripts[i] = null;
+                        targetObjects[i]=null; targetScripts[i]=null;
                     }
-                    else if (targetObjects[i]) targetObjects[i].transform.position = savedHomes[i];
+                    else if (!targetObjects[i]) CreateFloatingTarget(i,Vector3.Cross(targetDirections[i],Vector3.up));
+                    else targetObjects[i].transform.position=targetHomes[i];
+                }
+                if (targetStatus)
+                {
+                    targetStatus.transform.parent.gameObject.SetActive(true);
+                    targetStatus.text="真實雷射槍命中懸浮靶："+completedTargets+" / 3";
                 }
                 rangeStarted = Time.unscaledTime;
             }
-            ApplyLighting(gridComplete ? 3 : (quest == Quest.Grid1 ? 0 :
-                quest == Quest.Grid2 ? 1 : quest == Quest.Grid3 ? 2 : 0));
-            RefreshTask();
+            ApplyFactoryLighting();
         }
 
         private void UpdateTarget()
@@ -965,33 +1061,26 @@ namespace SDGAdventure.Level03StoryV2
             {
                 quest=Quest.Exit;rangePlaced=false;
                 if(targetStatus)targetStatus.transform.parent.gameObject.SetActive(false);
-                Toast("三座空中靶全數通過（3/3）！D 區出口正式解鎖。",8f);
+                Toast("三座空中靶全數通過（3/3）！請查看出口任務。",8f);
             }
             else Toast("已擊中懸浮靶 "+completedTargets+"/3，繼續擊中剩餘空中靶。",3f);
-            RefreshTask();
         }
-        private void Toast(string text,float seconds)
+        private void Toast(string text, float seconds, bool showWarning = false)
         {
-            transientFeedback=text;feedbackUntil=Time.unscaledTime+seconds;
-            RefreshTask();
+            if (showWarning && EcoAdventureRuntime.Instance)
+                EcoAdventureRuntime.Instance.Notify(text, seconds);
             Debug.Log("[SDG Story V2] "+text);
         }
-        private void RefreshTask()
+        private string CurrentTaskGuidance()
         {
-            if(task==null)return;
-            if(transientFeedback.Length>0){task.text="[V2.3] "+transientFeedback;return;}
-            switch(quest)
+            if (!device || !device.CanLeave) return null;
+            if (!device.HiddenQuestUnlocked) return "選擇性彩蛋：北側灰牆上的電腦可遊玩電網模擬。";
+            switch (quest)
             {
-                case Quest.Explore: task.text="第三關 · 黑暗工廠｜手電筒已啟動。追蹤紅色故障燈，收集三個維修零件並完成控制台解謎。";break;
-                case Quest.Grid1:task.text="能源異常！自動啟動電網① 電壓校準。";break;
-                case Quest.Grid2:task.text="電網① 完成｜電網② 使用滑鼠沿曲線管道導通。";break;
-                case Quest.Grid3:task.text="電網② 完成｜電網③ 拖曳垃圾分類發電，維持必要負載並避免超載。";break;
-                case Quest.Production:task.text="電網 3/3 完成｜回控制台啟動回收產線，將九件原料加工為三份再生資源；找齊金屬、塑膠和電路板，到工作台按 F 組裝雷射槍。";break;
-                case Quest.Weapon:task.text="到組裝台完成循環量子投射器製作。";break;
-                case Quest.Range:task.text="V2.3 自動射擊測試｜空中懸浮靶 "+completedTargets+"/3。組裝完成就自動出靶，選擇雷射槍快捷欄後射擊發光中心；無須 F8。";break;
-                default:task.text="第三關完成條件已達成！前往 D 區出口，進入第四關。";break;
+                case Quest.Range: return "隱藏任務：已取得槍枝。選擇性射擊測試　"+completedTargets+"/3。裝備雷射槍，射擊懸浮靶的發光中心。";
+                case Quest.Exit: return "彩蛋支線已完成｜射擊測試完成　3/3。可自由探索或重玩電網模擬。";
+                default: return "隱藏任務：取得槍枝。回控制台啟動回收產線，將九件原料加工為三份再生資源；找齊金屬、塑膠和電路板，到工作台按 F 組裝雷射槍。";
             }
-            task.text="[V2.6.2] "+task.text;
         }
 
         private void BuildUI()
@@ -1007,9 +1096,6 @@ namespace SDGAdventure.Level03StoryV2
             CanvasScaler scaler=g.GetComponent<CanvasScaler>();scaler.uiScaleMode=CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution=new Vector2(1920,1080);scaler.matchWidthOrHeight=.5f;
             RectTransform root=g.GetComponent<RectTransform>();
-            Image hud=CreateImage("V2.3 Objective background",root,new Vector2(.5f,1),new Vector2(.5f,1),new Vector2(1140,76),new Vector2(0,-20),Navy);
-            hud.raycastTarget=false;
-            task=Label("Story quest HUD",root,"",21,Teal,new Vector2(.5f,1),new Vector2(.5f,1),new Vector2(1114,70),new Vector2(0,-23));
             Image main=CreateImage("Mission Panel",root,new Vector2(.5f,.5f),new Vector2(.5f,.5f),new Vector2(850,620),Vector2.zero,Navy);
             panel=main.gameObject;panelRect=main.rectTransform;
             header=Label("Title",panelRect,"",33,Teal,new Vector2(.5f,1),new Vector2(.5f,1),new Vector2(810,62),new Vector2(0,-49));
@@ -1020,10 +1106,8 @@ namespace SDGAdventure.Level03StoryV2
                 new Vector2(.5f,.5f),new Vector2(.5f,.5f),new Vector2(900,675),Vector2.zero,
                 new Color(.018f,.036f,.052f)).rectTransform;
             traceArea.GetComponent<Image>().raycastTarget=false;
-            // Keep the proven overlay Canvas / uGUI Image rendering path used by R3.
             r4TubeCanvas=traceArea.gameObject.AddComponent<Canvas>();
-            r4TubeCanvas.overrideSorting=true;
-            r4TubeCanvas.sortingOrder=1100;
+            r4TubeCanvas.overrideSorting=false;
             smoothTrace=BuildR4Route();
             traceArcLengths=new float[smoothTrace.Length];
             for(int i=1;i<smoothTrace.Length;i++)
@@ -1045,21 +1129,6 @@ namespace SDGAdventure.Level03StoryV2
             BuildR4PipeClamps();
             energyStream=SDGLevel03V4EnergyStream.Create(traceArea,smoothTrace,traceArcLengths);
 
-            // F9 is an optional visual check. The green guide and drawn tube use same points.
-            traceDebugOverlay=new GameObject("R4 exact shared collision centerline",typeof(RectTransform));
-            traceDebugOverlay.transform.SetParent(traceArea,false);
-            RectTransform debugRect=traceDebugOverlay.GetComponent<RectTransform>();
-            debugRect.anchorMin=debugRect.anchorMax=new Vector2(.5f,.5f);
-            debugRect.pivot=new Vector2(.5f,.5f);
-            debugRect.sizeDelta=new Vector2(900f,675f);
-            debugRect.anchoredPosition=Vector2.zero;
-            for(int i=0;i<smoothTrace.Length-1;i++)
-                Segment("Exact shared path",debugRect,smoothTrace[i],smoothTrace[i+1],2.3f,
-                    new Color(.05f,1f,.1f,.75f));
-            Label("R4 debug guide",debugRect,"F9 判定中心線 = 真實可見管道中心",16,
-                new Color(.18f,1f,.35f),new Vector2(.5f,1f),new Vector2(.5f,1f),
-                new Vector2(710,30),new Vector2(0,-88));
-            traceDebugOverlay.SetActive(false);
             BuildR4Port("左側供電端",smoothTrace[0],new Color(.18f,1f,.5f));
             BuildR4Port("右側接收端",smoothTrace[smoothTrace.Length-1],new Color(1f,.78f,.21f));
             marker=Dot("R4 current following mouse",traceArea,smoothTrace[0],12f,Color.white).rectTransform;
@@ -1069,11 +1138,11 @@ namespace SDGAdventure.Level03StoryV2
             traceProgressText=Label("R4 progress",traceArea,"左鍵按住綠色起點，沿發光管內前進　0%",20,Teal,
                 new Vector2(.5f,0f),new Vector2(.5f,0f),new Vector2(820,36),new Vector2(0,41));
             Label("R4 trace instructions",traceArea,
-                "左側啟動｜沿管內移動滑鼠｜F9 顯示真實判定中心線｜右側完成",17,Color.white,
+                "左側啟動｜沿管內移動滑鼠｜右側完成",17,Color.white,
                 new Vector2(.5f,0f),new Vector2(.5f,0f),new Vector2(840,32),new Vector2(0,77));
-            Label("R4 active render",traceArea,"[R4] REAL PIPE / LIVE ENERGY",16,
+            traceTimer=Label("Pipe elapsed time",traceArea,"目前耗時 00:00.000",20,
                 new Color(.52f,.94f,1f),new Vector2(0f,1f),new Vector2(0f,1f),
-                new Vector2(370,28),new Vector2(26,-28));
+                new Vector2(295,32),new Vector2(42,-46));
             // Actual 3D assembly preview: the player must drag 3 parts into sockets.
             assemblyPreview=gameObject.AddComponent<SDGLevel03AssemblyPreview>();
             assemblyPreview.OnPartSnapped=OnReal3DPartSnapped;
@@ -1235,7 +1304,7 @@ namespace SDGAdventure.Level03StoryV2
                 new Vector2(.5f,.5f),new Vector2(.5f,.5f),new Vector2(72,69),
                 new Vector2(644,331),new Color(1f,1f,1f,0f));
             closeSurface.raycastTarget=true;
-            closeSurface.gameObject.AddComponent<Button>().onClick.AddListener(ClosePanel);
+            closeSurface.gameObject.AddComponent<Button>().onClick.AddListener(()=>ShowScreen(Screen.Terminal));
             Image helpSurface=CreateImage("R4.2 functional help hit target",root,
                 new Vector2(.5f,.5f),new Vector2(.5f,.5f),new Vector2(70,66),
                 new Vector2(574,331),new Color(1f,1f,1f,0f));

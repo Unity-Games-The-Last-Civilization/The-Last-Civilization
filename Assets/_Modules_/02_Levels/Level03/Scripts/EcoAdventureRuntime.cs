@@ -126,7 +126,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     // A weapon carried in inventory does not recharge unless it is held.
     public bool IsQuantumWeaponEquipped => WeaponEquipped();
     public bool IsGameplayInputAllowed => GameplayEnabled();
-    public bool CanAutoRecharge => IsQuantumWeaponEquipped &&
+    public bool CanAutoRecharge => !C3GridTerminal.IsViewing && IsQuantumWeaponEquipped &&
         !inventoryOpen && !reloading && ammoInMagazine < MagazineCapacity;
 
     private Camera activeCamera;
@@ -356,7 +356,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     {
         if (factoryPowered) return;
         factoryPowered = true;
-        Notify("回收分類系統已啟動：發現隱藏組裝程序");
+        Notify("工廠供電已恢復，可前往南側 D 區出口。");
     }
 
     // 0 = plastic, 1 = metal, 2 = paper. Sorting unlocks the scattered material
@@ -446,7 +446,8 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             return false;
         }
 
-        if (C3TreasurePuzzle.C3StoryV2Hooks.InterceptCraft()) return false;
+        if ((SceneManager.GetActiveScene().name == "C_Main" && C3TreasurePuzzle.C3StoryV2Hooks.CraftCheck == null) ||
+            C3TreasurePuzzle.C3StoryV2Hooks.InterceptCraft()) return false;
         Consume(MetalId, 1);
         Consume(PlasticId, 1);
         Consume(CircuitId, 1);
@@ -889,7 +890,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (activeCamera == null) return;
+        if (activeCamera == null || C3GridTerminal.IsViewing) return;
         bool aiming = !reloading && GameplayEnabled() && WeaponEquipped() &&
             (PlayerInputService.Instance == null || !PlayerInputService.Instance.GameplayActionsBlocked) &&
             (PlayerInputService.Instance != null ? PlayerInputService.Instance.SecondaryHeld :
@@ -1103,7 +1104,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
 
     private void OnGUI()
     {
-        if (Instance != this || activeCamera == null) return;
+        if (Instance != this || activeCamera == null || C3GridTerminal.IsViewing) return;
         PlayerPauseMenu menu = activeCamera.GetComponentInParent<PlayerPauseMenu>();
         if (menu != null && menu.State != PlayerMenuState.Playing) return;
         Font font = PlayerGuiFont.Load();
