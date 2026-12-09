@@ -68,7 +68,7 @@ namespace SDGAdventure.C3
                       !C3CompletionScreen.BlocksGameplayInputThisFrame);
             journal = menu.Journal;
             hud.UseSharedTaskMenu(journal);
-            menu.SetTaskView(hud.OpenTaskSheet, hud.CloseTaskSheet);
+            menu.SetTaskView(() => { RefreshTasks(); hud.OpenTaskSheet(); }, hud.CloseTaskSheet);
             C3PuzzleConsole puzzleConsole = FindObjectOfType<C3PuzzleConsole>();
             C3CompletionScreen completionScreen = FindObjectOfType<C3CompletionScreen>();
             if (puzzleConsole == null || completionScreen == null) return false;
@@ -110,7 +110,7 @@ namespace SDGAdventure.C3
             if (journal == null || progress == null || puzzle == null || device == null) return;
             journal.SetTasks(new[]
             {
-                new PlayerTaskItem(C3TreasureProgress.FuseId, "尋找保險絲", "在 C 區西側尋寶標記附近。",
+                new PlayerTaskItem(C3TreasureProgress.FuseId, "尋找保險絲", "在 C 區西側搜尋。",
                     progress.HasPart(C3TreasureProgress.FuseId)),
                 new PlayerTaskItem(C3TreasureProgress.ChipId, "尋找控制晶片", "在二樓高架維修平台。",
                     progress.HasPart(C3TreasureProgress.ChipId)),
@@ -118,10 +118,10 @@ namespace SDGAdventure.C3
                     progress.HasPart(C3TreasureProgress.FilterId)),
                 new PlayerTaskItem("c3_puzzle", "完成處理順序解謎", "在控制台依作業先後輸入。",
                     puzzle.PuzzleSolved),
-                new PlayerTaskItem("c3_activation", device.IsActivated ? "前往 D 區出口" : "啟動淨化設備",
+                new PlayerTaskItem("c3_activation", "啟動淨化設備",
                     device.FactoryState == C3FactoryState.Starting ? "工廠正在重新啟動。" :
-                    device.IsActivated ? "輸送帶已開始分類。請步行前往南側 D 區出口。" : "完成解謎後於控制台確認啟動。",
-                    device.LevelCompleted)
+                    device.CanLeave ? "工廠已恢復供電，南側 D 區出口已解鎖。" : "完成解謎後於控制台確認啟動。",
+                    device.CanLeave)
             });
         }
 

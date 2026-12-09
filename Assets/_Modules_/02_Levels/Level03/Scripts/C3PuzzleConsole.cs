@@ -29,12 +29,14 @@ namespace C3TreasurePuzzle
         private static bool ProductionInputAvailable => PlayerInputService.Instance==null ||
             PlayerInputService.Instance.Context==PlayerInputContext.Gameplay;
         public string ProductionStatus => ProductionLine?ProductionLine.PresentationProgress:"產線尚未就緒。";
+        public bool InitialProduction => ProductionLine && !ProductionLine.FirstProductionCollected;
         public bool CanStartPresentation => panelOpen && Mode==ConsoleMode.ProductionControl && ProductionInputAvailable &&
-            Time.timeScale>0f && ProductionLine && ProductionLine.CanStartPresentation;
+            Time.timeScale>0f && ProductionLine && (ProductionLine.CanStartProduction || ProductionLine.CanStartPresentation);
         public string Feedback => feedback;
         public string NoticeText => !panelOpen && Time.unscaledTime < noticeUntil ? feedback : "";
         public IReadOnlyList<C3ProcessingStep> Selection => selection;
-        public static bool BlocksGameplayInputThisFrame => activePanel != null || closedFrame == Time.frameCount;
+        public static bool BlocksGameplayInputThisFrame => activePanel != null || closedFrame == Time.frameCount ||
+            C3StoryV2Hooks.PanelBlocksInput?.Invoke() == true;
 
         public void Configure(C3TreasureProgress owner, C3PuzzleState state)
         {
@@ -162,7 +164,7 @@ namespace C3TreasurePuzzle
                 device==owner && ProductionLine==line && ProductionInputAvailable && Time.timeScale>0f && !C3CompletionScreen.BlocksGameplayInputThisFrame;
         public bool StartPresentation()
         {
-            if (!CanStartPresentation || !ProductionLine.TryStartPresentation(this)) return false;
+            if (!CanStartPresentation || !(InitialProduction ? ProductionLine.TryStartProduction(this) : ProductionLine.TryStartPresentation(this))) return false;
             ClosePanel(); return true;
         }
 

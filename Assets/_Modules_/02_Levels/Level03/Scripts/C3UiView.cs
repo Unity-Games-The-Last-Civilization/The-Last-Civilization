@@ -15,6 +15,11 @@ namespace C3TreasurePuzzle
         private C3CompletionScreen completion;
         private C3PlayerInteractor interactor;
         private Font font;
+        private static readonly string[] CompassLabels = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+        private static readonly string[] CompassNames = { "北 N", "東北 NE", "東 E", "東南 SE", "南 S", "西南 SW", "西 W", "西北 NW" };
+        private readonly RectTransform[] compassTicks = new RectTransform[24];
+        private RectTransform compass;
+        private Text compassFacing;
         private GameObject puzzlePanel, taskPanel, completionPanel, crosshair, compactPanel, puzzleBackdrop, completionBackdrop;
         private GameObject promptBackdrop;
         private Text taskText, prompt, compactTask, notice, puzzleTitle, puzzleClue, puzzleOrder, puzzleFeedback, completeText;
@@ -70,6 +75,7 @@ namespace C3TreasurePuzzle
             scaler.scaleFactor = 1f;
             RectTransform root = canvasObject.GetComponent<RectTransform>();
 
+            BuildCompass(root);
             Text cross = TextItem("Crosshair", root, "+", 26, TextAnchor.MiddleCenter);
             SetRect(cross.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, 0), new Vector2(40, 40));
             crosshair = cross.gameObject;
@@ -177,6 +183,10 @@ namespace C3TreasurePuzzle
             bool gameplay = input == null || input.Context == PlayerInputContext.Gameplay;
             bool showAim = gameplay && !showPuzzle && !showCompletion && !showTask && PlayerCursor.LockState == CursorLockMode.Locked;
             crosshair.SetActive(showAim);
+            compass.gameObject.SetActive(showAim && !C3ExitTrigger.TransitionActive &&
+                interactor.ViewCamera && interactor.ViewCamera.isActiveAndEnabled);
+            float compassScale = Mathf.Sqrt((Screen.width / 1920f) * (Screen.height / 1080f));
+            compass.localScale = Vector3.one * compassScale;
             compactPanel.SetActive(gameplay && !showPuzzle && !showCompletion && !showTask);
             notice.text = showPuzzle || showCompletion ? "" : console.NoticeText;
             C3Interactable target = showAim ? interactor.CurrentTarget : null;
@@ -216,6 +226,9 @@ namespace C3TreasurePuzzle
                 }
                 taskHintTitle.text = journal != null && journal.CompletedCount >= 3 ? "下一步" : "目前線索";
                 string hintText = hud.GuidanceText;
+                string storyGuidance = C3StoryV2Hooks.TaskGuidance?.Invoke();
+                if (!completion.Visible && !string.IsNullOrEmpty(storyGuidance))
+                    hintText += "\n\n" + storyGuidance;
                 if (widthChanged || taskHint.text != hintText || taskHint.fontSize != hintFont)
                 {
                     taskHint.text = hintText;
@@ -237,7 +250,7 @@ namespace C3TreasurePuzzle
             cancelActivation.GetComponentInChildren<Text>().text = activation ? "暫不啟動／關閉" : "關閉";
             puzzleClue.transform.parent.Find("Instruction").gameObject.SetActive(puzzleMode);
             puzzleTitle.text = production?"回收產線控制":activation ? "淨化設備待啟動" : "資源處理控制台";
-            puzzleClue.text = production?"觀看九件回收物完成分類、壓縮與出料。展示不增加材料獎勵；開始後會關閉面板，方便觀看。":
+            puzzleClue.text = production && console.InitialProduction ? console.ProductionStatus : production?"觀看九件回收物完成分類、壓縮與出料。展示不增加材料獎勵；開始後會關閉面板，方便觀看。":
                 activation ? "三項零件已收齊，確認後啟動設備，待工廠恢復運作再前往出口。" : C3PuzzleConsole.Clue;
             for (int i = 0; i < choices.Length; i++)
             {
@@ -249,9 +262,64 @@ namespace C3TreasurePuzzle
             puzzleOrder.text = puzzleMode?"目前順序："+(order.Length==0?"尚未輸入":order):"";
             puzzleFeedback.text = production?console.ProductionStatus:console.Feedback;
             confirm.gameObject.SetActive(puzzleMode); retry.gameObject.SetActive(puzzleMode); activate.gameObject.SetActive(activation);
+            presentation.GetComponentInChildren<Text>().text = console.InitialProduction ? "啟動回收產線" : "產線展示";
             presentation.gameObject.SetActive(production); presentation.interactable=console.CanStartPresentation;
             confirm.interactable = !puzzle.PuzzleSolved; retry.interactable = !puzzle.PuzzleSolved;
             cancelActivation.gameObject.SetActive(true);
+        }
+
+        private void BuildCompass(RectTransform root)
+        {
+            var top = new Vector2(0.5f, 1f);
+            var center = new Vector2(0.5f, 0.5f);
+            var teal = new Color(0.42f, 0.9f, 0.91f);
+            compass = (RectTransform)Panel("Compass", root, top, Vector2.zero,
+                new Vector2(360f, 54f), new Color(0.025f, 0.075f, 0.09f, 0.78f)).transform;
+            compass.GetComponent<Image>().raycastTarget = false;
+            compass.gameObject.AddComponent<RectMask2D>();
+            for (int i = 0; i < compassTicks.Length; ++i)
+            {
+                bool direction = i % 3 == 0;
+                bool cardinal = i % 6 == 0;
+                float height = cardinal ? 10f : direction ? 7f : 4f;
+                var tick = Panel("Bearing " + i * 15, compass, center, Vector2.zero,
+                    new Vector2(cardinal ? 2f : 1f, height), teal);
+                tick.GetComponent<Image>().raycastTarget = false;
+                compassTicks[i] = (RectTransform)tick.transform;
+                if (!direction) continue;
+                string name = CompassLabels[i / 3];
+                Text label = TextItem(name, tick.transform, name, cardinal ? 15 : 12, TextAnchor.MiddleCenter);
+                label.fontStyle = cardinal ? FontStyle.Bold : FontStyle.Normal;
+                label.color = cardinal ? Color.white : teal;
+                SetRect(label.rectTransform, center, new Vector2(0f, -13f), new Vector2(34f, 20f));
+            }
+            compassFacing = TextItem("Facing", compass, "", 14, TextAnchor.MiddleCenter);
+            compassFacing.fontStyle = FontStyle.Bold;
+            SetRect(compassFacing.rectTransform, center, new Vector2(0f, 16f), new Vector2(110f, 20f));
+            var pointer = Panel("Heading index", compass, center, new Vector2(0f, 4f), new Vector2(3f, 6f), Color.white);
+            pointer.GetComponent<Image>().raycastTarget = false;
+        }
+
+        private void OnEnable() => Canvas.preWillRenderCanvases += UpdateCompass;
+        private void OnDisable() => Canvas.preWillRenderCanvases -= UpdateCompass;
+
+        private void UpdateCompass()
+        {
+            if (!compass || !compass.gameObject.activeInHierarchy || !interactor || !hud) return;
+            Camera camera = interactor.ViewCamera;
+            if (!camera || !camera.isActiveAndEnabled) return;
+            Vector3 horizontal = Vector3.ProjectOnPlane(camera.transform.forward, Vector3.up);
+            if (horizontal.sqrMagnitude < 0.000001f)
+                horizontal = Vector3.Cross(camera.transform.right, Vector3.up);
+            float yaw = Mathf.Atan2(horizontal.x, horizontal.z) * Mathf.Rad2Deg;
+            float heading = Mathf.Repeat(yaw - hud.NorthYawDegrees, 360f);
+            int nearest = Mathf.FloorToInt((heading + 22.5f) / 45f) % 8;
+            compassFacing.text = CompassNames[nearest];
+            for (int i = 0; i < compassTicks.Length; ++i)
+            {
+                float x = Mathf.DeltaAngle(heading, i * 15f) * 3f;
+                compassTicks[i].anchoredPosition = new Vector2(x, -1f);
+            }
         }
 
         private void LateUpdate()

@@ -222,7 +222,9 @@ namespace SDGAdventure.FrontEnd
         private void Update()
         {
             Scene scene = SceneManager.GetActiveScene();
-            bool inLevel = LevelOf(scene.path) != 0;
+            int level = LevelOf(scene.path);
+            bool inLevel = level != 0;
+            bool allowSaveInput = inLevel && !TerminalBlocksSave(level);
             if (Time.unscaledTime >= nextCoordinatorSearch)
             {
                 nextCoordinatorSearch = Time.unscaledTime + 1f;
@@ -232,11 +234,11 @@ namespace SDGAdventure.FrontEnd
                 playSeconds += Time.unscaledDeltaTime;
 
             // Never auto-overwrite manual slot 1 just because F5 was pressed.
-            if (inLevel && !SDGSaveSlotsOverlayV5.IsOpen && ManualSavePressed())
+            if (allowSaveInput && !SDGSaveSlotsOverlayV5.IsOpen && ManualSavePressed())
                 SDGSaveSlotsOverlayV5.OpenSave();
-            if (inLevel && !SDGSaveSlotsOverlayV5.IsOpen && ManualLoadPressed())
+            if (allowSaveInput && !SDGSaveSlotsOverlayV5.IsOpen && ManualLoadPressed())
                 SDGSaveSlotsOverlayV5.OpenLoad();
-            if (inLevel && !SDGSaveSlotsOverlayV5.IsOpen && AutoSaveEnabled && Time.timeScale > 0f && Time.unscaledTime >= nextAutoSave)
+            if (allowSaveInput && !SDGSaveSlotsOverlayV5.IsOpen && AutoSaveEnabled && Time.timeScale > 0f && Time.unscaledTime >= nextAutoSave)
             {
                 nextAutoSave = Time.unscaledTime + AutoInterval;
                 if (TrySave(0, out string message)) Debug.Log("[SDG Progress] " + message);
@@ -247,6 +249,10 @@ namespace SDGAdventure.FrontEnd
                 PersistSummary();
             }
         }
+
+        // The terminal owns this state through camera return and releases it on disable or unload.
+        private static bool TerminalBlocksSave(int level) =>
+            level == 3 && C3TreasurePuzzle.C3GridTerminal.IsViewing;
 
         private static bool ManualSavePressed()
         {
@@ -289,7 +295,7 @@ namespace SDGAdventure.FrontEnd
             if (number == 0) return;
             completedMask |= 1 << (number - 1);
             PersistSummary();
-            if (AutoSaveEnabled) TrySave(0, out _);
+            if (AutoSaveEnabled && !TerminalBlocksSave(LevelOf(SceneManager.GetActiveScene().path))) TrySave(0, out _);
             Debug.Log("[SDG Progress] Level0" + number + " completed; " + (CompletedCount * 25) + "% overall.");
         }
 
@@ -680,6 +686,11 @@ namespace SDGAdventure.FrontEnd
 
         public static bool TryLoad(int slot, out string message)
         {
+            if (TerminalBlocksSave(LevelOf(SceneManager.GetActiveScene().path)))
+            {
+                message = "請先離開工廠電網終端，再讀取存檔。";
+                return false;
+            }
             if (!TryReadSlot(slot, out SDGProgressRecordV1 record))
             {
                 message = "這個欄位沒有有效存檔。";
@@ -759,7 +770,8 @@ namespace SDGAdventure.FrontEnd
         private void FlushAndAutoSave()
         {
             PersistSummary();
-            if (AutoSaveEnabled && LevelOf(SceneManager.GetActiveScene().path) != 0)
+            int level = LevelOf(SceneManager.GetActiveScene().path);
+            if (AutoSaveEnabled && level != 0 && !TerminalBlocksSave(level))
                 TrySave(0, out _);
         }
 

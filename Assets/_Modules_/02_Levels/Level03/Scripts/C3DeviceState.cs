@@ -11,6 +11,9 @@ namespace C3TreasurePuzzle
     {
         public static System.Func<bool> ExitCheck;
         public static System.Func<bool> CraftCheck;
+        public static System.Func<string> TaskGuidance;
+        public static Action OpenTerminal;
+        public static Func<bool> PanelBlocksInput;
         public static bool ExitUnlocked { get { return ExitCheck != null && ExitCheck(); } }
         public static bool InterceptCraft() { return CraftCheck != null && CraftCheck(); }
     }
@@ -77,14 +80,53 @@ namespace C3TreasurePuzzle
                 EcoAdventureRuntime.Instance.FactoryPoweredOn();
         }
 
+        public bool CanLeave => (FactoryState == C3FactoryState.Running || LevelCompleted) &&
+            progress && progress.AllPartsCollected && puzzle && puzzle.PuzzleSolved;
+
+        // Each bit is a first success in one of the three factory simulations.
+        public int SimulationMask { get; private set; }
+        public bool HiddenQuestUnlocked => SimulationMask == 7;
+        public void RecordSimulation(int index)
+        {
+            if (CanLeave && index >= 0 && index < 3) SimulationMask |= 1 << index;
+        }
+
+        public long LastPipeMilliseconds { get; private set; }
+        public long BestPipeMilliseconds { get; private set; }
+        public bool HasPipeTime => BestPipeMilliseconds > 0;
+
+        public void RecordPipeTime(long milliseconds)
+        {
+            if (!CanLeave || milliseconds <= 0) return;
+            LastPipeMilliseconds = milliseconds;
+            if (!HasPipeTime || milliseconds < BestPipeMilliseconds) BestPipeMilliseconds = milliseconds;
+        }
+
+        internal void RestorePipeTime(bool valid, long last, long best)
+        {
+            bool hasRecord = valid && best > 0 && best <= last;
+            LastPipeMilliseconds = hasRecord ? last : 0;
+            BestPipeMilliseconds = hasRecord ? best : 0;
+        }
+
+        internal void RestoreSimulations(int mask) => SimulationMask |= mask & 7;
+
+        private bool completionPublished;
+
         internal bool TryCompleteAtExit()
         {
-            if (FactoryState != C3FactoryState.Running || progress == null || !progress.AllPartsCollected ||
-                puzzle == null || !puzzle.PuzzleSolved) return false;
-            if (!C3StoryV2Hooks.ExitUnlocked) return false;
-            FactoryState = C3FactoryState.Completed;
-            CompletionSeconds = Mathf.Max(0f, Time.unscaledTime - startedAt);
-            Completed?.Invoke();
+            if (!CanLeave) return false;
+            if (!LevelCompleted)
+            {
+                FactoryState = C3FactoryState.Completed;
+                CompletionSeconds = Mathf.Max(0f, Time.unscaledTime - startedAt);
+            }
+            // A completed save can be restored after the adapter has subscribed.
+            if (!completionPublished)
+            {
+                completionPublished = true;
+                Completed?.Invoke();
+            }
             return true;
         }
     }
