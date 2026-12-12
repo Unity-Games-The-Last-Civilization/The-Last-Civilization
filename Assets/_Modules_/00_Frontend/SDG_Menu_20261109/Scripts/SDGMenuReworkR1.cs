@@ -3,17 +3,16 @@ using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.UI;
 #endif
 
 namespace SDGAdventure.FrontEnd
 {
-    /// <summary>
-    /// R1.3: runtime layout replacement on the existing front-end scene.
-    /// Does not destroy original menu, profile, save scripts or save files.
-    /// Uses the existing CJK legacy-mirrored button labels so Chinese text renders.
-    /// </summary>
+    // R2 uses the scene's six main actions. The original templates still supply
+    // the CJK labels, dialogs, profile and save controls.
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(500)]
     public sealed class SDGMenuReworkR1 : MonoBehaviour
@@ -21,7 +20,11 @@ namespace SDGAdventure.FrontEnd
         public SDGFrontEndController frontEnd;
         private Transform menu;
         private Button template;
-        private Button startButton, settingsButton, quitButton, creditsButton;
+        private Transform mainContent;
+        private SDGMenuButtonR2 lastAction;
+        private Vector2? lastPointerPosition;
+        private Text progress;
+        private bool saveFromMain;
         private GameObject startPopup, savePopup, playerPopup, ownerPopup, playerPanel, oldSavePanel;
         private GameObject shade, circle;
         private RectTransform playerSurface;
@@ -47,7 +50,7 @@ namespace SDGAdventure.FrontEnd
         private void Start()
         {
             try { Install(); }
-            catch (Exception e) { Debug.LogError("[SDG Menu R1.3] UI setup failed; check original front-end assets: " + e); }
+            catch (Exception e) { Debug.LogError("[SDG Menu R2] UI setup failed; check original front-end assets: " + e); }
         }
 
         private static Transform FindDeep(Transform parent, string name)
@@ -104,14 +107,16 @@ namespace SDGAdventure.FrontEnd
                 if (original != null) original.gameObject.SetActive(false);
             }
 
-            startButton = SpawnMainButton(originalStart, "開始遊戲", new Vector2(0, 130), () => OpenStart());
-            settingsButton = SpawnMainButton(originalSettings, "設定", new Vector2(0, 0), OpenSettings);
-            quitButton = SpawnMainButton(originalQuit, "離開遊戲", new Vector2(0, -130), frontEnd.QuitGame);
-            creditsButton = SpawnMainButton(originalCredits, "製作名單", Vector2.zero, () => { ClosePopups(false); frontEnd.OpenCredits(); });
-            RectTransform cr = (RectTransform)creditsButton.transform;
-            cr.anchorMin = cr.anchorMax = cr.pivot = new Vector2(1, 0);
-            cr.anchoredPosition = new Vector2(-34, 38);
-            cr.sizeDelta = new Vector2(245, 76);
+            mainContent = menu.Find("Main Menu R2/Content");
+            if (mainContent == null) throw new InvalidOperationException("Main Menu R2 prefab missing");
+            progress = mainContent.Find("Progress").GetComponent<Text>();
+            lastAction = BindAction("Start", OpenStart);
+            BindAction("Load", () => OpenSave(true));
+            BindAction("Levels", frontEnd.OpenLevelSelection);
+            BindAction("Settings", OpenSettings);
+            BindAction("Credits", frontEnd.OpenCredits);
+            BindAction("Quit", frontEnd.QuitGame);
+            FocusMainMenu();
 
             shade = Rect(menu, "SDG R1.3 Legacy Dialog Dim", Vector2.zero, Vector2.zero).gameObject;
             RectTransform dimRect = (RectTransform)shade.transform;
@@ -130,36 +135,63 @@ namespace SDGAdventure.FrontEnd
             InstallSettingsPanel();
             AdjustCreditsLayout();
             installed = true;
-            Debug.Log("[SDG Menu R1.3] UI built, Chinese labels mirrored, old center ring removed");
         }
 
-        private Button SpawnMainButton(Button source, string caption, Vector2 position, Action action)
+        private SDGMenuButtonR2 BindAction(string name, UnityEngine.Events.UnityAction action)
         {
-            Button clone = Instantiate(source, menu);
-            HideClonedTemplateIcons(clone);
-            clone.name = "SDG R1.3 Main - " + caption;
-            RectTransform rt = (RectTransform)clone.transform;
-            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(.5f, .5f);
-            rt.anchoredPosition = position;
-            rt.sizeDelta = new Vector2(585, 108);
-            rt.localScale = Vector3.one;
-            clone.onClick = new Button.ButtonClickedEvent();
-            clone.onClick.AddListener(() => action());
-            TMP_Text label = clone.GetComponentInChildren<TMP_Text>(true);
-            if (label != null)
+            var button = mainContent.Find(name).GetComponent<SDGMenuButtonR2>();
+            button.onClick.AddListener(() =>
             {
-                label.text = caption;
-                label.fontSize = 35;
-                RectTransform lrt = label.rectTransform;
-                lrt.anchorMin = Vector2.zero; lrt.anchorMax = Vector2.one;
-                lrt.offsetMin = new Vector2(28, 6); lrt.offsetMax = new Vector2(-28, -6);
-                label.alignment = TextAlignmentOptions.Center;
-                label.enableAutoSizing = false;
-                label.fontSize = caption == "製作名單" ? 28 : 35;
-                CenterLegacyMirror(clone.transform, label);
+                lastAction = button;
+                action();
+            });
+            return button;
+        }
+
+        private void FocusMainMenu()
+        {
+            // Same four-level mask as the save summary, including player changes.
+            progress.text = (SDGSaveProgressRuntimeV1.CompletedCount * 25) + "%";
+            if (lastAction.ActivatedByPointer) return;
+#if ENABLE_INPUT_SYSTEM
+            // The user can open a dialog by keyboard and click its Back button.
+            if (EventSystem.current && EventSystem.current.currentInputModule is InputSystemUIInputModule ui &&
+                ui.leftClick?.action?.WasReleasedThisFrame() == true) return;
+#endif
+            lastAction.Select();
+        }
+
+        private void UpdateMenuNavigation(bool normalMenu)
+        {
+            var system = EventSystem.current;
+            if (!system) return;
+#if ENABLE_INPUT_SYSTEM
+            if (!(system.currentInputModule is InputSystemUIInputModule ui)) return;
+            var point = ui.point?.action;
+            bool moved = false;
+            if (point != null && point.enabled)
+            {
+                // A new input module also reports its initial cursor position.
+                Vector2 position = point.ReadValue<Vector2>();
+                moved = lastPointerPosition.HasValue && position != lastPointerPosition.Value;
+                lastPointerPosition = position;
             }
-            clone.gameObject.SetActive(true);
-            return clone;
+            if (!normalMenu) return;
+            var selected = system.currentSelectedGameObject;
+            if (selected && selected.activeInHierarchy)
+            {
+                // A keyboard action may have focused a row while the mouse was
+                // already on the background, so there is no pointer exit.
+                if (selected.transform.IsChildOf(mainContent) && !system.IsPointerOverGameObject() &&
+                    (moved || ui.leftClick?.action?.WasReleasedThisFrame() == true))
+                    system.SetSelectedGameObject(null);
+                return;
+            }
+            // Only a navigation action should bring back keyboard focus.
+            if (ui.move?.action?.WasPerformedThisFrame() == true ||
+                ui.submit?.action?.WasPerformedThisFrame() == true)
+                lastAction.Select();
+#endif
         }
 
         // UI R1.4: a cloned menu button inherits the original geometric Play icon.
@@ -316,7 +348,7 @@ namespace SDGAdventure.FrontEnd
             Label(p, "Heading", "開始遊戲", new Vector2(0, 235), new Vector2(630, 65), 39);
             ActionButton(p, "繼續遊戲", new Vector2(0, 120), new Vector2(560, 87), ContinueLatest);
             ActionButton(p, "選擇關卡", new Vector2(0, 6), new Vector2(560, 87), () => { startPopup.SetActive(false); frontEnd.OpenLevelSelection(); });
-            ActionButton(p, "存檔／讀檔", new Vector2(0, -108), new Vector2(560, 87), OpenSave);
+            ActionButton(p, "存檔／讀檔", new Vector2(0, -108), new Vector2(560, 87), () => OpenSave(false));
             startStatus = Label(p, "Status", "", new Vector2(0, -180), new Vector2(630, 46), 23);
             ActionButton(p, "返回主選單", new Vector2(0, -245), new Vector2(335, 66), () => startPopup.SetActive(false));
         }
@@ -336,7 +368,7 @@ namespace SDGAdventure.FrontEnd
             saveStatus = Label(p, "Save status", "", new Vector2(0, -247), new Vector2(880, 60), 21);
             ActionButton(p, "讀取選定存檔", new Vector2(-283, -327), new Vector2(278, 70), LoadSlot);
             ActionButton(p, "刪除存檔", new Vector2(0, -327), new Vector2(248, 70), DeleteSlot);
-            ActionButton(p, "返回", new Vector2(283, -327), new Vector2(248, 70), OpenStart);
+            ActionButton(p, "返回", new Vector2(283, -327), new Vector2(248, 70), CloseSave);
         }
 
         private void BuildPlayerPopup()
@@ -599,8 +631,15 @@ namespace SDGAdventure.FrontEnd
             if (startStatus != null) startStatus.text = "";
         }
 
-        private void OpenSave()
+        private void CloseSave()
         {
+            if (saveFromMain) savePopup.SetActive(false);
+            else OpenStart();
+        }
+
+        private void OpenSave(bool fromMain)
+        {
+            saveFromMain = fromMain;
             startPopup.SetActive(false);
             savePopup.SetActive(true);
             savePopup.transform.SetAsLastSibling();
@@ -900,7 +939,7 @@ namespace SDGAdventure.FrontEnd
             {
                 if (playerPopup.activeSelf) CancelNewPlayer();
                 else if (ownerPopup.activeSelf) CloseOwnerPopup();
-                else if (savePopup.activeSelf) OpenStart();
+                else if (savePopup.activeSelf) CloseSave();
                 else if (startPopup.activeSelf) startPopup.SetActive(false);
             }
             bool settings = frontEnd.settingsDialog.activeSelf;
@@ -908,10 +947,18 @@ namespace SDGAdventure.FrontEnd
             bool levels = frontEnd.levelsDialog != null && frontEnd.levelsDialog.activeSelf;
             bool custom = startPopup.activeSelf || savePopup.activeSelf || playerPopup.activeSelf || ownerPopup.activeSelf;
             bool normalMenu = !settings && !credits && !levels && !custom;
-            if (startButton != null && startButton.gameObject.activeSelf != normalMenu) startButton.gameObject.SetActive(normalMenu);
-            if (settingsButton != null && settingsButton.gameObject.activeSelf != normalMenu) settingsButton.gameObject.SetActive(normalMenu);
-            if (quitButton != null && quitButton.gameObject.activeSelf != normalMenu) quitButton.gameObject.SetActive(normalMenu);
-            if (creditsButton != null && creditsButton.gameObject.activeSelf != normalMenu) creditsButton.gameObject.SetActive(normalMenu);
+            if (mainContent.gameObject.activeSelf != normalMenu)
+            {
+                // Inactive Selectables can still be the EventSystem target.
+                // Release our own focus before uGUI restores it on re-enable.
+                var system = EventSystem.current;
+                if (!normalMenu && system && system.currentSelectedGameObject &&
+                    system.currentSelectedGameObject.transform.IsChildOf(mainContent))
+                    system.SetSelectedGameObject(null);
+                mainContent.gameObject.SetActive(normalMenu);
+                if (normalMenu) FocusMainMenu();
+            }
+            UpdateMenuNavigation(normalMenu);
             bool showShade = settings || credits || levels;
             if (shade != null && shade.activeSelf != showShade) shade.SetActive(showShade);
             if (showShade)
