@@ -110,7 +110,7 @@ namespace SDGAdventure.FrontEnd
             BindAction("Load", OpenSave);
             BindAction("Levels", frontEnd.OpenLevelSelection);
             BindAction("Settings", OpenSettings);
-            BindAction("Credits", frontEnd.OpenCredits);
+            BindAction("Credits", OpenCredits);
             BindAction("Quit", frontEnd.QuitGame);
             FocusMainMenu();
 
@@ -128,7 +128,6 @@ namespace SDGAdventure.FrontEnd
             BuildPlayerPopup();
             BuildOwnerPopup();
             InstallSettingsPanel();
-            AdjustCreditsLayout();
             installed = true;
         }
 
@@ -484,39 +483,16 @@ namespace SDGAdventure.FrontEnd
             }
         }
 
-        private void AdjustCreditsLayout()
+        private void OpenCredits()
         {
-            RectTransform c = frontEnd.creditsDialog.transform as RectTransform;
-            if (c == null) return;
-            ApplyWindowFrame(c.gameObject);
-            c.anchorMin = c.anchorMax = c.pivot = new Vector2(.5f, .5f);
-            c.anchoredPosition = Vector2.zero;
-            c.sizeDelta = new Vector2(1020, 750);
-            Transform heading = FindDeep(c, "Heading");
-            if (heading is RectTransform h)
+            // Keep the controller's existing CloseDialogs / Escape path and reuse one full-screen view.
+            if (!frontEnd.creditsDialog.TryGetComponent<SDGCreditsR1>(out _))
             {
-                h.anchoredPosition = new Vector2(0, 285);
-                h.sizeDelta = new Vector2(890, 70);
+                var prefab = Resources.Load<SDGCreditsR1>("SDGCreditsR1");
+                frontEnd.creditsDialog.SetActive(false);
+                frontEnd.creditsDialog = Instantiate(prefab, menu, false).gameObject;
             }
-            Transform content = FindDeep(c, "Credits placeholder");
-            if (content is RectTransform body)
-            {
-                body.anchoredPosition = new Vector2(0, 10);
-                body.sizeDelta = new Vector2(900, 460);
-                TMP_Text tmp = body.GetComponent<TMP_Text>();
-                if (tmp != null)
-                {
-                    tmp.alignment = TextAlignmentOptions.Left;
-                    tmp.fontSize = 27;
-                    tmp.enableWordWrapping = true;
-                }
-            }
-            Transform close = FindDeep(c, "Close credits");
-            if (close is RectTransform button)
-            {
-                button.anchoredPosition = new Vector2(0, -308);
-                button.sizeDelta = new Vector2(440, 80);
-            }
+            frontEnd.OpenCredits();
         }
 
         private void RefreshSettingsInfo()
@@ -831,7 +807,6 @@ namespace SDGAdventure.FrontEnd
             float width = Screen.width / factor;
             float height = Screen.height / factor;
             if (frontEnd.settingsDialog != null) FitToViewport(frontEnd.settingsDialog.transform as RectTransform, width, height);
-            if (frontEnd.creditsDialog != null) FitToViewport(frontEnd.creditsDialog.transform as RectTransform, width, height);
             foreach (GameObject popup in new[] { startPopup, playerPopup, ownerPopup })
             {
                 if (popup == null) continue;
