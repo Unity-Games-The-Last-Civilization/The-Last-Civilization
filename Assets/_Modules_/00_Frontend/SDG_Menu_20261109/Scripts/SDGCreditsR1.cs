@@ -1,8 +1,5 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
-#if ENABLE_INPUT_SYSTEM
-using UnityEngine.InputSystem.UI;
-#endif
 
 namespace SDGAdventure.FrontEnd
 {
@@ -11,17 +8,18 @@ namespace SDGAdventure.FrontEnd
     {
         [SerializeField] private RectTransform layout;
         [SerializeField] private SDGLoadButtonR1 back;
-        private Vector2? lastPointer;
+        private SDGFrontendPageFocus pageFocus;
         private bool navigating;
 
         private void Awake()
         {
+            pageFocus = gameObject.AddComponent<SDGFrontendPageFocus>();
             back.onClick.AddListener(Back);
         }
 
         private void Back()
         {
-            gameObject.SetActive(false);
+            if (pageFocus.CanActivate) gameObject.SetActive(false);
         }
 
         private void OnRectTransformDimensionsChange()
@@ -34,38 +32,19 @@ namespace SDGAdventure.FrontEnd
         private void OnEnable()
         {
             OnRectTransformDimensionsChange();
-            lastPointer = null;
             navigating = false;
-            back.Select();
-        }
-
-        private void OnDisable()
-        {
-            var system = EventSystem.current;
-            if (system && system.currentSelectedGameObject == back.gameObject)
-                system.SetSelectedGameObject(null);
         }
 
         private void LateUpdate()
         {
             var system = EventSystem.current;
             if (!system) return;
-#if ENABLE_INPUT_SYSTEM
-            if (system.currentInputModule is InputSystemUIInputModule ui)
+            if (pageFocus.PointerTookOver()) navigating = false;
+            if (pageFocus.ReadNavigation(out _))
             {
-                var position = ui.point?.action?.ReadValue<Vector2>();
-                if ((lastPointer.HasValue && position != lastPointer) ||
-                    ui.leftClick?.action?.WasPressedThisFrame() == true)
-                    navigating = false;
-                lastPointer = position;
-                if (ui.move?.action?.WasPerformedThisFrame() == true ||
-                    ui.submit?.action?.WasPerformedThisFrame() == true)
-                    navigating = true;
+                navigating = true;
+                if (!system.currentSelectedGameObject && back.IsInteractable()) back.Select();
             }
-#endif
-            // A background click clears selection. Keep Submit available without pointer-mode gold.
-            if (back.IsInteractable() && system.currentSelectedGameObject != back.gameObject)
-                back.Select();
             back.SetInputMode(navigating, false);
         }
     }
