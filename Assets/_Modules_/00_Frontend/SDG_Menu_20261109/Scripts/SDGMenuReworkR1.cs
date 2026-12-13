@@ -21,7 +21,8 @@ namespace SDGAdventure.FrontEnd
         private Transform menu;
         private Button template;
         private Transform mainContent;
-        private SDGMenuButtonR2 lastAction;
+        private readonly List<SDGMenuButtonR2> mainActions = new List<SDGMenuButtonR2>();
+        private SDGFrontendPageFocus mainFocus;
         private Vector2? lastPointerPosition;
         private Text progress;
         private bool SaveOpen => savePopup && savePopup.activeSelf;
@@ -106,13 +107,14 @@ namespace SDGAdventure.FrontEnd
             mainContent = menu.Find("Main Menu R2/Content");
             if (mainContent == null) throw new InvalidOperationException("Main Menu R2 prefab missing");
             progress = mainContent.Find("Progress").GetComponent<Text>();
-            lastAction = BindAction("Start", OpenStart);
+            mainFocus = mainContent.gameObject.AddComponent<SDGFrontendPageFocus>();
+            BindAction("Start", OpenStart);
             BindAction("Load", OpenSave);
             BindAction("Levels", frontEnd.OpenLevelSelection);
             BindAction("Settings", OpenSettings);
             BindAction("Credits", OpenCredits);
             BindAction("Quit", frontEnd.QuitGame);
-            FocusMainMenu();
+            RefreshMainProgress();
 
             shade = Rect(menu, "SDG R1.3 Legacy Dialog Dim", Vector2.zero, Vector2.zero).gameObject;
             RectTransform dimRect = (RectTransform)shade.transform;
@@ -131,28 +133,31 @@ namespace SDGAdventure.FrontEnd
             installed = true;
         }
 
-        private SDGMenuButtonR2 BindAction(string name, UnityEngine.Events.UnityAction action)
+        private void BindAction(string name, UnityEngine.Events.UnityAction action)
         {
             var button = mainContent.Find(name).GetComponent<SDGMenuButtonR2>();
+            mainActions.Add(button);
             button.onClick.AddListener(() =>
             {
-                lastAction = button;
+                if (!mainFocus.CanActivate) return;
                 action();
+                if (!IsMainPageVisible()) mainContent.gameObject.SetActive(false);
             });
-            return button;
         }
 
-        private void FocusMainMenu()
+        private bool IsMainPageVisible()
+        {
+            return frontEnd.mainMenuScreen.activeInHierarchy &&
+                !frontEnd.settingsDialog.activeSelf && !frontEnd.creditsDialog.activeSelf &&
+                !(frontEnd.levelsDialog && frontEnd.levelsDialog.activeSelf) &&
+                !(startPopup && startPopup.activeSelf) && !SaveOpen &&
+                !(playerPopup && playerPopup.activeSelf) && !(ownerPopup && ownerPopup.activeSelf);
+        }
+
+        private void RefreshMainProgress()
         {
             // Same four-level mask as the save summary, including player changes.
             progress.text = (SDGSaveProgressRuntimeV1.CompletedCount * 25) + "%";
-            if (lastAction.ActivatedByPointer) return;
-#if ENABLE_INPUT_SYSTEM
-            // The user can open a dialog by keyboard and click its Back button.
-            if (EventSystem.current && EventSystem.current.currentInputModule is InputSystemUIInputModule ui &&
-                ui.leftClick?.action?.WasReleasedThisFrame() == true) return;
-#endif
-            lastAction.Select();
         }
 
         private void UpdateMenuNavigation(bool normalMenu)
@@ -171,6 +176,7 @@ namespace SDGAdventure.FrontEnd
                 lastPointerPosition = position;
             }
             if (!normalMenu) return;
+            bool navigationStarted = mainFocus.ReadNavigation(out bool backwards);
             var selected = system.currentSelectedGameObject;
             if (selected && selected.activeInHierarchy)
             {
@@ -181,12 +187,15 @@ namespace SDGAdventure.FrontEnd
                     system.SetSelectedGameObject(null);
                 return;
             }
-            // Only a navigation action should bring back keyboard focus.
-            if (ui.move?.action?.WasPerformedThisFrame() == true ||
-                ui.submit?.action?.WasPerformedThisFrame() == true)
-                lastAction.Select();
+            if (navigationStarted)
+            {
+                var target = backwards ? mainActions.FindLast(IsAvailable) : mainActions.Find(IsAvailable);
+                if (target) target.Select();
+            }
 #endif
         }
+
+        private static bool IsAvailable(SDGMenuButtonR2 button) => button.IsActive() && button.IsInteractable();
 
         // UI R1.4: a cloned menu button inherits the original geometric Play icon.
         // In the Windows standalone player this renders as an unrelated white triangle
@@ -847,18 +856,11 @@ namespace SDGAdventure.FrontEnd
             bool settings = frontEnd.settingsDialog.activeSelf;
             bool credits = frontEnd.creditsDialog.activeSelf;
             bool levels = frontEnd.levelsDialog != null && frontEnd.levelsDialog.activeSelf;
-            bool custom = startPopup.activeSelf || SaveOpen || playerPopup.activeSelf || ownerPopup.activeSelf;
-            bool normalMenu = !settings && !credits && !levels && !custom;
+            bool normalMenu = IsMainPageVisible();
             if (mainContent.gameObject.activeSelf != normalMenu)
             {
-                // Inactive Selectables can still be the EventSystem target.
-                // Release our own focus before uGUI restores it on re-enable.
-                var system = EventSystem.current;
-                if (!normalMenu && system && system.currentSelectedGameObject &&
-                    system.currentSelectedGameObject.transform.IsChildOf(mainContent))
-                    system.SetSelectedGameObject(null);
                 mainContent.gameObject.SetActive(normalMenu);
-                if (normalMenu) FocusMainMenu();
+                if (normalMenu) RefreshMainProgress();
             }
             UpdateMenuNavigation(normalMenu);
             bool showShade = settings || credits || levels;
@@ -871,6 +873,131 @@ namespace SDGAdventure.FrontEnd
                 if (active != null) active.transform.SetAsLastSibling();
             }
             if (settings) RefreshSettingsInfo();
+        }
+    }
+
+    // Shared by the three front-end pages. The raycast filter also guards the
+    // existing button components when a new page appears under the cursor.
+    [DisallowMultipleComponent]
+    internal sealed class SDGFrontendPageFocus : MonoBehaviour, ICanvasRaycastFilter
+    {
+        private int pageFrame = -1;
+#if ENABLE_INPUT_SYSTEM
+        private bool waitForMoveRelease, waitForClickRelease, waitForPointer;
+        private Vector2? initialPointer, previousPointer;
+
+        private static InputSystemUIInputModule UI
+        {
+            get
+            {
+                var system = EventSystem.current;
+                return system ? system.GetComponent<InputSystemUIInputModule>() : null;
+            }
+        }
+#endif
+
+        private void OnEnable() => ResetPage();
+
+        private void OnDisable()
+        {
+            var system = EventSystem.current;
+            if (system && system.currentSelectedGameObject &&
+                system.currentSelectedGameObject.transform.IsChildOf(transform))
+                system.SetSelectedGameObject(null);
+        }
+
+        internal void ResetPage()
+        {
+            pageFrame = Time.frameCount;
+#if ENABLE_INPUT_SYSTEM
+            var ui = UI;
+            waitForMoveRelease = ui?.move?.action?.ReadValue<Vector2>() is Vector2 move && move != Vector2.zero;
+            waitForClickRelease = ui?.leftClick?.action?.IsPressed() == true;
+            initialPointer = previousPointer = ui?.point?.action?.ReadValue<Vector2>();
+            waitForPointer = true;
+#endif
+            if (EventSystem.current) EventSystem.current.SetSelectedGameObject(null);
+        }
+
+        internal bool CanActivate
+        {
+            get
+            {
+                if (pageFrame == Time.frameCount) return false;
+#if ENABLE_INPUT_SYSTEM
+                return !(waitForClickRelease && UI?.leftClick?.action?.WasReleasedThisFrame() == true);
+#else
+                return true;
+#endif
+            }
+        }
+
+        internal bool PointerTookOver()
+        {
+#if ENABLE_INPUT_SYSTEM
+            var ui = UI;
+            var pointer = ui?.point?.action?.ReadValue<Vector2>();
+            bool moved = previousPointer.HasValue && pointer != previousPointer;
+            previousPointer = pointer;
+            return moved || ui?.leftClick?.action?.WasPressedThisFrame() == true;
+#else
+            return false;
+#endif
+        }
+
+        internal bool ReadNavigation(out bool backwards)
+        {
+            backwards = false;
+#if ENABLE_INPUT_SYSTEM
+            if (pageFrame == Time.frameCount || !EventSystem.current ||
+                !EventSystem.current.sendNavigationEvents) return false;
+            var action = UI?.move?.action;
+            if (action == null) return false;
+            var move = action.ReadValue<Vector2>();
+            if (move == Vector2.zero)
+            {
+                waitForMoveRelease = false;
+                return false;
+            }
+            if (waitForMoveRelease || !action.WasPerformedThisFrame()) return false;
+            backwards = Mathf.Abs(move.y) >= Mathf.Abs(move.x) ? move.y > 0 : move.x < 0;
+            return true;
+#else
+            return false;
+#endif
+        }
+
+        public bool IsRaycastLocationValid(Vector2 screenPoint, Camera eventCamera)
+        {
+            if (pageFrame == Time.frameCount) return false;
+#if ENABLE_INPUT_SYSTEM
+            if (!waitForClickRelease && !waitForPointer) return true;
+            var ui = UI;
+            if (!ui) return true;
+            var click = ui.leftClick?.action;
+            bool pressed = click?.WasPressedThisFrame() == true;
+            var position = ui.point?.action?.ReadValue<Vector2>();
+            if (waitForClickRelease)
+            {
+                if (!pressed && (click?.IsPressed() == true || click?.WasReleasedThisFrame() == true))
+                {
+                    // Movement from the old press must not become a delayed hover
+                    // on the next frame after releasing it.
+                    initialPointer = position;
+                    return false;
+                }
+                waitForClickRelease = false;
+            }
+            if (!waitForPointer) return true;
+
+            // A fresh click and an intentional scroll should work at the entry position.
+            if (pressed || ui.scrollWheel?.action?.WasPerformedThisFrame() == true ||
+                (position.HasValue && initialPointer.HasValue && position != initialPointer))
+                waitForPointer = false;
+            return !waitForPointer;
+#else
+            return true;
+#endif
         }
     }
 }
