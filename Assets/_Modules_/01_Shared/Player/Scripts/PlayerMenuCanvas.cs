@@ -7,6 +7,18 @@ using UnityEngine.UI;
 
 namespace SDGAdventure.SharedPlayer
 {
+    // Optional front-end presenter. Player-only scenes can still use the legacy panel.
+    public interface IPlayerPauseView
+    {
+        Sprite Background { get; }
+        Button AddSettingsButton(Image surface, Text label);
+        bool Visible { get; }
+        bool BlocksTaskList { get; }
+        bool Cancel();
+        void Show();
+        void Hide();
+    }
+
     // Screen-space Canvas keeps menu layout independent of IMGUI event order and Game View zoom.
     public sealed class PlayerMenuCanvas : MonoBehaviour
     {
@@ -51,7 +63,23 @@ namespace SDGAdventure.SharedPlayer
         private float preferredHeight;
         private PlayerPauseMenu activePauseMenu;
 
-        public bool IsVisible => overlay != null && overlay.activeSelf;
+        public static Func<PlayerPauseMenu, IPlayerPauseView> CreatePauseView { get; set; }
+        private IPlayerPauseView pauseView;
+        private Image pauseBackdrop;
+        private bool settingsNavigation;
+        private Button settingsFooter;
+
+        public bool CustomPauseVisible => pauseView?.Visible == true;
+        public bool IsVisible => CustomPauseVisible || (overlay != null && overlay.activeSelf);
+        public bool BlocksTaskList => CustomPauseVisible && pauseView.BlocksTaskList;
+        public bool CancelPauseLayer() => CustomPauseVisible && pauseView.Cancel();
+
+        public static IEnumerable<(string label, string key)> CurrentBindings(PlayerInputService input)
+        {
+            foreach (var row in BindingRows)
+                yield return (row.label, input.Keybindings.BindingDisplay(row.map, row.action, row.index));
+        }
+
         public RectTransform Panel => panel;
 
         public void Build()
@@ -158,11 +186,28 @@ namespace SDGAdventure.SharedPlayer
         public void Hide()
         {
             activePauseMenu = null;
+            pauseView?.Hide();
             if (overlay != null) overlay.SetActive(false);
+            if (pauseBackdrop && pauseBackdrop.gameObject.activeSelf)
+            {
+                pauseBackdrop.gameObject.SetActive(false);
+                overlay.GetComponentInParent<Canvas>(true).sortingOrder = 500;
+            }
         }
 
         public void ShowPause(PlayerPauseMenu menu)
         {
+            if (OfficialFrontEndSession.Active && menu.ShowLevelActions && CreatePauseView != null)
+            {
+                pauseView ??= CreatePauseView(menu);
+                if (pauseView != null)
+                {
+                    activePauseMenu = null;
+                    overlay.SetActive(false);
+                    pauseView.Show();
+                    return;
+                }
+            }
             BeginPanel("暫停", 480f, menu.ShowLevelActions ? 510f : menu.HasTestReturnPoint ? 350f : 300f);
             activePauseMenu = menu;
             // Keep all primary actions visible in shorter Game views when possible.
@@ -188,7 +233,9 @@ namespace SDGAdventure.SharedPlayer
 
         public void ShowSettings(PlayerPauseMenu menu, PlayerInputService input)
         {
+            bool usePauseNavigation = CustomPauseVisible;
             BeginPanel("操作設定", 680f, 650f);
+            if (usePauseNavigation) SetSettingsNavigation(true);
             AddText("點擊按鍵欄位後，直接按下新按鍵。Esc 可取消。", 52f, 17);
             AddSensitivity(menu, input);
             sprintLabel = AddButton("", menu.ToggleSprintMode).GetComponentInChildren<Text>();
@@ -218,8 +265,26 @@ namespace SDGAdventure.SharedPlayer
             feedbackLabel = AddText("", 48f, 17);
             cancelRebindButton = AddButton("取消重綁", menu.CancelRebind);
             AddButton("恢復預設", menu.RestoreDefaults);
-            EndPanel("返回暫停選單", menu.BackToPause);
+            EndPanel(settingsNavigation ? null : "返回暫停選單", menu.BackToPause);
             RefreshSettings(menu, input);
+        }
+
+        // The existing footer geometry is also used by the focus-aware Settings back button.
+        private void SetSettingsNavigation(bool enabled)
+        {
+            settingsNavigation = enabled;
+            if (!settingsFooter)
+            {
+                settingsFooter = CreateButton("SettingsBack", panel, "返回暫停選單", () => footerAction?.Invoke());
+                var rect = (RectTransform)settingsFooter.transform;
+                var footer = (RectTransform)footerButton.transform;
+                rect.anchorMin = footer.anchorMin;
+                rect.anchorMax = footer.anchorMax;
+                rect.pivot = footer.pivot;
+                rect.sizeDelta = footer.sizeDelta;
+                rect.anchoredPosition = footer.anchoredPosition;
+            }
+            settingsFooter.gameObject.SetActive(enabled);
         }
 
         public void ShowTasks(PlayerPauseMenu menu, PlayerTaskJournal journal)
@@ -257,7 +322,7 @@ namespace SDGAdventure.SharedPlayer
 
         private void Update()
         {
-            if (!IsVisible || (lastWidth == Screen.width && lastHeight == Screen.height)) return;
+            if (CustomPauseVisible || !IsVisible || (lastWidth == Screen.width && lastHeight == Screen.height)) return;
             if (activePauseMenu != null && activePauseMenu.State == PlayerMenuState.Paused)
                 ShowPause(activePauseMenu);
             else ResizePanel();
@@ -267,6 +332,25 @@ namespace SDGAdventure.SharedPlayer
         {
             Build();
             activePauseMenu = null;
+            if (settingsNavigation) SetSettingsNavigation(false);
+            // Legacy settings and task panels opened from the new menu must still cover the HUD.
+            if (CustomPauseVisible)
+            {
+                if (!pauseBackdrop)
+                {
+                    var rect = CreateRect("PauseBackdrop", overlay.transform);
+                    rect.SetAsFirstSibling();
+                    pauseBackdrop = rect.gameObject.AddComponent<Image>();
+                    pauseBackdrop.sprite = pauseView.Background;
+                    pauseBackdrop.color = new Color(.4f, .4f, .4f, 1f);
+                    var fit = rect.gameObject.AddComponent<AspectRatioFitter>();
+                    fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+                    fit.aspectRatio = pauseBackdrop.sprite.rect.width / pauseBackdrop.sprite.rect.height;
+                }
+                pauseBackdrop.gameObject.SetActive(true);
+                overlay.GetComponentInParent<Canvas>(true).sortingOrder = 32000;
+            }
+            pauseView?.Hide();
             preferredWidth = width;
             preferredHeight = height;
             for (int i = content.childCount - 1; i >= 0; i--)
@@ -353,12 +437,12 @@ namespace SDGAdventure.SharedPlayer
             RectTransform rect = CreateRect(name, parent);
             Image image = rect.gameObject.AddComponent<Image>();
             image.color = new Color(0.22f, 0.32f, 0.43f, 1f);
-            Button button = rect.gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
-            if (action != null) button.onClick.AddListener(() => action());
             Text label = CreateText("Text", rect, 19, TextAnchor.MiddleCenter);
             label.text = value;
             Stretch(label.rectTransform, 8f, 8f, 2f, 2f);
+            Button button = settingsNavigation ? pauseView.AddSettingsButton(image, label) : rect.gameObject.AddComponent<Button>();
+            if (!settingsNavigation) button.targetGraphic = image;
+            if (action != null) button.onClick.AddListener(() => action());
             return button;
         }
 
