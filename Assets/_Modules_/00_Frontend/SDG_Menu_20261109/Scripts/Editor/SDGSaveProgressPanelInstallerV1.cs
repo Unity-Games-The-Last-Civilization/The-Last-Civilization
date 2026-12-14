@@ -149,7 +149,7 @@ namespace SDGAdventure.FrontEnd.Editor
                     "Scene=" + MenuScene + "\n" +
                     "Artwork=existing FE_Menu_SavePanel.png untouched\n" +
                     "Slots=Auto,Manual1,Manual2,Manual3 (separate JSON in persistentDataPath)\n" +
-                    "Manual=F5 or pause menu; Load=menu or F9\n" +
+                    "Load=main menu or pause switch\n" +
                     "Auto=Settings toggle, interval 150 seconds and focus/quit\n" +
                     "Progress=actual module completion events; four levels, 25% each\n" +
                     "Save=level/player position,name,avatar,XP,reported HP,old shutter states,time\n" +

@@ -7,12 +7,13 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
+using UnityEngine.SceneManagement;
 
 namespace SDGAdventure.FrontEnd
 {
     public sealed class SDGPauseMenuR1 : MonoBehaviour, IPlayerPauseView
     {
-        private enum Page { Main, Controls, Switch, Home, Quit, Save }
+        private enum Page { Main, Controls, SwitchList, Switch, Home, Quit }
         private static readonly Color Gold = new Color32(255, 192, 20, 255);
         private static readonly Color Dark = new Color32(13, 14, 15, 255);
         private static readonly string[] Icons = { "Resume", "Save", "Settings", "Controls", "Restart", "Home", "Quit" };
@@ -32,8 +33,14 @@ namespace SDGAdventure.FrontEnd
         private readonly List<SDGPauseButtonR1> actions = new List<SDGPauseButtonR1>();
         private readonly List<SDGPauseButtonR1> options = new List<SDGPauseButtonR1>();
         private SDGPauseButtonR1 back, origin, firstAction, lastAction;
-        private Page page, pending;
-        private bool slotsOpen;
+        private Page page;
+        private static SDGPauseMenuR1 visibleMenu;
+        internal static bool Confirming => visibleMenu && visibleMenu.Visible &&
+            (visibleMenu.page == Page.Switch || visibleMenu.page == Page.Home || visibleMenu.page == Page.Quit);
+        internal static bool PauseVisible => visibleMenu && visibleMenu.Visible;
+        private bool slotsOpen, busy;
+        private SDGLoadGameR1 picker;
+        private SDGSaveProgressRuntimeV1.SlotIdentity switchTarget;
         private int closedFrame = -1;
         private bool waitForNeutralMove, waitForPointerMove;
         private Vector2? pagePointerPosition;
@@ -156,7 +163,8 @@ namespace SDGAdventure.FrontEnd
             }
             button.onClick.AddListener(() =>
             {
-                if (!SDGSaveSlotsOverlayV5.IsOpen && !slotsOpen && closedFrame != Time.frameCount &&
+                if (!busy && !SDGSaveSlotsOverlayV5.IsOpen && !slotsOpen && closedFrame != Time.frameCount &&
+                    PageFrame != Time.frameCount &&
                     owner.State == PlayerMenuState.Paused && button.IsInteractable()) click();
             });
             return button;
@@ -191,8 +199,8 @@ namespace SDGAdventure.FrontEnd
             Label(root, "GAME PAUSED", 118, 155, 455, 80, 46, 8).fontStyle = FontStyle.Bold;
             Label(root, "遊戲暫停", 119, 222, 145, 41, 25, 5);
             ImageAt(root, "Line", 249, 254, 245, 2, Color.white);
-            Action[] callbacks = { owner.Resume, () => Open(Page.Switch, 1), owner.OpenSettings,
-                () => Open(Page.Controls, 3), owner.RestartLevel, () => Open(Page.Home, 5), () => Open(Page.Quit, 6) };
+            Action[] callbacks = { owner.Resume, OpenSwitch, owner.OpenSettings,
+                () => Open(Page.Controls, 3), RestartGame, () => Open(Page.Home, 5), () => Open(Page.Quit, 6) };
             for (int i = 0; i < Icons.Length; i++)
             {
                 float y = i == 6 ? 811 : 308 + i * 78;
@@ -227,16 +235,14 @@ namespace SDGAdventure.FrontEnd
             }
             back = Button(controls, "Back", "返回", 415, 731, 300, 56, () => Cancel());
 
-            prompt = Panel("Prompt", 748, 490);
+            prompt = Panel("Prompt", 748, 368);
             title = Label(prompt, "", 48, 18, 658, 58, 25, 3);
             title.color = Gold;
             question = Label(prompt, "", 48, 89, 656, 64, 30, 2, TextAnchor.MiddleCenter);
             note = Label(prompt, "", 44, 151, 660, 60, 18, 0, TextAnchor.MiddleCenter);
             note.color = new Color32(211, 210, 202, 255);
-            options.Add(Button(prompt, "Yes", "是", 176, 218, 396, 54, ChooseSave));
-            options.Add(Button(prompt, "No", "否", 176, 282, 396, 54, WithoutSave));
-            options.Add(Button(prompt, "Cancel", "取消", 176, 346, 396, 54, () => Cancel()));
-            options.Add(Button(prompt, "Manual", "手動儲存", 176, 410, 396, 54, () => Slots(true)));
+            options.Add(Button(prompt, "Yes", "是", 176, 210, 396, 54, ConfirmAction));
+            options.Add(Button(prompt, "No", "否", 176, 278, 396, 54, () => Cancel()));
         }
 
         private RectTransform Panel(string name, float width, float height)
@@ -255,6 +261,7 @@ namespace SDGAdventure.FrontEnd
                 gameObject.SetActive(true);
                 owner.Journal.Changed += RefreshTasks;
             }
+            visibleMenu = this;
             feedback.text = owner.Feedback;
             RefreshTasks();
             ShowMain();
@@ -265,6 +272,7 @@ namespace SDGAdventure.FrontEnd
         {
             if (!Visible) return;
             owner.Journal.Changed -= RefreshTasks;
+            CloseSwitch();
             ResetPageFocus();
             gameObject.SetActive(false);
             origin = null;
@@ -273,6 +281,7 @@ namespace SDGAdventure.FrontEnd
         private void ShowMain()
         {
             ResetPageFocus();
+            CloseSwitch();
             page = Page.Main;
             dialog.gameObject.SetActive(false);
             main.interactable = main.blocksRaycasts = !slotsOpen;
@@ -282,7 +291,6 @@ namespace SDGAdventure.FrontEnd
         private void Open(Page next, int index)
         {
             origin = actions[index];
-            pending = next;
             ShowPage(next);
         }
 
@@ -303,65 +311,148 @@ namespace SDGAdventure.FrontEnd
                 return;
             }
 
-            bool save = page == Page.Save;
-            bool load = page == Page.Switch;
-            bool quit = page == Page.Quit;
-            title.text = save ? "儲存遊戲進度" : origin.caption.text;
-            question.text = save ? "請選擇儲存方式" : load ? "是否儲存並進入？" :
-                quit ? "是否儲存並退出？" : "是否儲存並返回？";
-            options[0].caption.text = save ? "另存新檔" : "是";
-            options[1].caption.text = save ? "覆蓋目前存檔" : "否";
-            // V5 cannot report a committed save or preserve ownership for Save As.
-            // Keep its manual entry independent of all pending actions.
-            options[0].interactable = !save;
-            options[1].interactable = !save && (!quit || CanQuitWithoutSave) &&
-                                      (!load || SDGSaveSlotsOverlayV5.Instance);
-            options[3].gameObject.SetActive(load && SDGSaveSlotsOverlayV5.Instance);
-            note.text = save ? "尚未支援儲存後繼續。請取消後從「切換存檔」手動儲存。" :
-                load ? "選擇「否」可開啟存檔清單。手動儲存後會留在暫停畫面。" :
-                quit && !CanQuitWithoutSave ? (SDGSaveProgressRuntimeV1.AutoSaveEnabled ?
-                    "目前退出會觸發自動儲存，無法略過儲存。" : "編輯器中無法退出遊戲。") :
-                "選擇「否」會失去尚未儲存的進度。";
+            title.text = origin.caption.text;
+            question.text = page == Page.Switch ? "是否儲存並進入？" :
+                page == Page.Quit ? "是否儲存並退出？" : "是否儲存並返回？";
+            note.text = page == Page.Switch ? "目標　" + SlotName(switchTarget.Slot) : "";
             Navigate(options);
         }
 
-        // The existing runtime writes slot zero on application quit when autosave is enabled.
-        private static bool CanQuitWithoutSave => !Application.isEditor && !SDGSaveProgressRuntimeV1.AutoSaveEnabled;
+        private static string SlotName(int slot) => slot == 0 ? "自動存檔" : $"存檔 {slot:00}";
 
-        private void ChooseSave()
+        private void RestartGame()
         {
-            if (page != Page.Save) ShowPage(Page.Save);
-        }
-
-        private void WithoutSave()
-        {
-            switch (page)
+            busy = true;
+            if (SDGSaveProgressRuntimeV1.RestartLevel(out string error))
             {
-                case Page.Switch: Slots(false); break;
-                case Page.Home:
-                    ShowMain();
-                    owner.ReturnToSelection();
-                    break;
-                case Page.Quit:
-                    if (CanQuitWithoutSave) Application.Quit();
-                    break;
+                main.interactable = false;
+                return;
             }
+            busy = false;
+            feedback.text = error;
         }
 
-        private void Slots(bool manual)
+        private void ConfirmAction()
         {
-            if (page != Page.Switch || !SDGSaveSlotsOverlayV5.Instance) return;
-            if (manual) SDGSaveSlotsOverlayV5.OpenSave();
-            else SDGSaveSlotsOverlayV5.OpenLoad();
-            SyncSlots();
+            if (busy || !Confirming || (page == Page.Switch && switchTarget == null)) return;
+            busy = true;
+            if (!SDGSaveProgressRuntimeV1.SaveForPause(switchTarget, out string message))
+            {
+                busy = false;
+                if (switchTarget != null && !switchTarget.TryResolve(out _)) ReturnToList(message);
+                else
+                {
+                    note.text = message;
+                    ResetPageFocus();
+                }
+                return;
+            }
+
+            note.text = message;
+            dialog.interactable = false;
+            if (page == Page.Switch) return; // RestoreSwitch owns the pending scene transition.
+            if (page == Page.Home)
+            {
+                owner.ReturnToSelection();
+                if (string.IsNullOrEmpty(owner.Feedback)) return;
+                // PlayerPauseMenu reports a failed scene request by showing the main pause view.
+                Time.timeScale = 0f;
+                PlayerInputService.Instance.SetContext(PlayerInputContext.UI);
+                Open(Page.Home, 5);
+                note.text = owner.Feedback;
+            }
+            else
+            {
+                // Keep the departure lock through Editor Play Mode teardown and Player quit.
+                SDGFrontEndController.ExitGame();
+                return;
+            }
+            SDGSaveProgressRuntimeV1.CancelDeparture();
+            dialog.interactable = true;
+            busy = false;
+            ResetPageFocus();
+        }
+
+        private void OpenSwitch()
+        {
+            if (!picker)
+            {
+                // Configure before Awake so the switch instance never binds delete actions.
+                var host = Full(transform, "Switch Save", Color.clear).gameObject;
+                host.SetActive(false);
+                host.transform.SetSiblingIndex(dialog.transform.GetSiblingIndex());
+                picker = Instantiate(Resources.Load<SDGLoadGameR1>("SDGLoadGameR1"), host.transform, false);
+                picker.ConfigureSwitch(this);
+            }
+            origin = actions[1];
+            main.interactable = main.blocksRaycasts = false;
+            main.alpha = 0;
+            ResetPageFocus();
+            page = Page.SwitchList;
+            picker.transform.parent.gameObject.SetActive(true);
+        }
+
+        private void CloseSwitch()
+        {
+            if (picker) picker.transform.parent.gameObject.SetActive(false);
+            main.alpha = slotsOpen ? 0 : 1;
+            switchTarget = null;
+            busy = false;
+        }
+
+        internal void ConfirmSwitch(SDGSaveProgressRuntimeV1.SlotIdentity target)
+        {
+            if (page != Page.SwitchList || busy || owner.State != PlayerMenuState.Paused) return;
+            switchTarget = target;
+            picker.BlockSwitch(true);
+            ShowPage(Page.Switch);
+        }
+
+        private void ReturnToList(string message = "")
+        {
+            ResetPageFocus();
+            dialog.gameObject.SetActive(false);
+            page = Page.SwitchList;
+            switchTarget = null;
+            picker.ResumeSwitch(message);
+        }
+
+        // After Single activation there is no previous scene to resume safely.
+        internal static void ShowSwitchFailure()
+        {
+            var host = new GameObject("Switch Save Recovery", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            var canvas = host.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 32767;
+            var scaler = host.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1672, 941);
+            Full(host.transform, "Shade", new Color(0, 0, 0, .92f));
+            var panel = Center(host.transform, "Failure", 760, 240);
+            Full(panel, "Border", Gold);
+            ImageAt(panel, "Surface", 2, 2, 756, 236, Dark);
+            Label(panel, "讀取失敗，無法還原關卡。請返回主選單重新讀取。", 0, 10, 760, 100, 26,
+                0, TextAnchor.MiddleCenter).color = Gold;
+            var button = Rect(panel, "Home", 200, 132, 360, 62).gameObject.AddComponent<Button>();
+            button.targetGraphic = Full(button.transform, "Face", Gold);
+            Label(button.transform, "返回主選單", 0, 0, 360, 62, 24, 0, TextAnchor.MiddleCenter).color = Dark;
+            button.onClick.AddListener(() =>
+            {
+                button.interactable = false;
+                SceneManager.LoadScene(OfficialFrontEndSession.ScenePath);
+            });
+            if (PlayerInputService.Instance) PlayerInputService.Instance.SetContext(PlayerInputContext.UI);
+            PlayerCursor.LockState = CursorLockMode.None;
+            Cursor.visible = true;
+            button.Select();
         }
 
         public bool Cancel()
         {
-            if (SDGSaveSlotsOverlayV5.IsOpen || slotsOpen || closedFrame == Time.frameCount) return true;
+            if (busy || SDGSaveSlotsOverlayV5.IsOpen || slotsOpen || closedFrame == Time.frameCount) return true;
             if (page == Page.Main) return false;
             closedFrame = Time.frameCount;
-            if (page == Page.Save) ShowPage(pending);
+            if (page == Page.Switch) ReturnToList();
             else ShowMain();
             return true;
         }
@@ -463,7 +554,7 @@ namespace SDGAdventure.FrontEnd
         private void LateUpdate()
         {
             SyncSlots();
-            if (slotsOpen || !TryStartNavigation(out bool backwards)) return;
+            if (page == Page.SwitchList || busy || slotsOpen || !TryStartNavigation(out bool backwards)) return;
             var target = backwards ? lastAction : firstAction;
             if (target && target.IsInteractable()) target.Select();
         }

@@ -5,7 +5,7 @@ using UnityEngine;
 namespace SDGAdventure.FrontEnd
 {
     /// <summary>
-    /// Manually selected slots. F5 never silently overwrites a previously saved game.
+    /// Manually selected slots.
     /// Auto slot 0 is deliberately separate from manual slots 1..12.
     /// </summary>
     [DisallowMultipleComponent]

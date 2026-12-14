@@ -40,6 +40,7 @@ namespace SDGAdventure.FrontEnd
         public override void OnPointerClick(PointerEventData data)
         {
             if (Menu && pointerDownFrame <= Menu.PageFrame) return;
+            if (data.clickCount > 1 && SDGPauseMenuR1.Confirming) return;
             base.OnPointerClick(data);
         }
 

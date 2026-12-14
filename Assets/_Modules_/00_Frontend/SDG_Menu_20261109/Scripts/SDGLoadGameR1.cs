@@ -24,6 +24,53 @@ namespace SDGAdventure.FrontEnd
         private SDGLoadRowR1 selected;
         private string owner;
         private bool loading;
+        private SDGPauseMenuR1 pause;
+        private CanvasGroup switchGroup;
+        private Text playingLabel;
+        private bool blocked;
+        private readonly List<Button> available = new List<Button>();
+        private readonly Dictionary<int, SDGSaveProgressRuntimeV1.SlotIdentity> targets =
+            new Dictionary<int, SDGSaveProgressRuntimeV1.SlotIdentity>();
+        internal static bool SwitchOpen { get; private set; }
+
+        // Configure the inactive instance. The main menu keeps the prefab's normal load/delete actions.
+        internal void ConfigureSwitch(SDGPauseMenuR1 menu)
+        {
+            pause = menu;
+            switchGroup = gameObject.AddComponent<CanvasGroup>();
+            layout.Find("Header/Chinese").GetComponent<Text>().text = "切 換 存 檔";
+            layout.Find("Header/English").GetComponent<Text>().text = "S W I T C H  S A V E";
+            ((SDGLoadButtonR1)load).caption.text = "切換存檔";
+            delete.gameObject.SetActive(false);
+            playingLabel = Instantiate(status, layout, false);
+            playingLabel.name = "Playing slot";
+            playingLabel.alignment = TextAnchor.MiddleRight;
+            playingLabel.rectTransform.anchoredPosition = new Vector2(840, -835);
+            playingLabel.rectTransform.sizeDelta = new Vector2(612, 112);
+            playingLabel.color = new Color32(255, 201, 67, 255);
+            status.rectTransform.sizeDelta = new Vector2(910, 220);
+        }
+
+        internal void BlockSwitch(bool value)
+        {
+            blocked = value;
+            list.StopMovement();
+            switchGroup.interactable = switchGroup.blocksRaycasts = !value;
+            list.enabled = !value;
+            ResetPageFocus();
+        }
+
+        internal void ResumeSwitch(string message)
+        {
+            BlockSwitch(false);
+            if (selected && !IsCurrent(selected)) Refresh(message.Length > 0 ? message : "存檔已變更，請重新選擇。");
+            else status.text = message;
+        }
+
+        private void OnDisable()
+        {
+            if (!ReferenceEquals(pause, null)) SwitchOpen = false;
+        }
         private bool navigating;
         private SDGFrontendPageFocus pageFocus;
         private SDGLoadButtonR1[] actions;
@@ -35,9 +82,12 @@ namespace SDGAdventure.FrontEnd
             pageFocus = gameObject.AddComponent<SDGFrontendPageFocus>();
             actions = new[] { (SDGLoadButtonR1)back, (SDGLoadButtonR1)delete, (SDGLoadButtonR1)load };
             Bind(back, Back);
-            Bind(delete, AskDelete);
-            Bind(cancel, CancelDelete);
-            Bind(confirm, ConfirmDelete);
+            if (!pause)
+            {
+                Bind(delete, AskDelete);
+                Bind(cancel, CancelDelete);
+                Bind(confirm, ConfirmDelete);
+            }
             Bind(load, Load);
             Bind(up, () => ScrollTo(list.content.anchoredPosition.y - Step));
             Bind(down, () => ScrollTo(list.content.anchoredPosition.y + Step));
@@ -59,7 +109,7 @@ namespace SDGAdventure.FrontEnd
         {
             button.onClick.AddListener(() =>
             {
-                if (pageFocus.CanActivate) action();
+                if (!blocked && pageFocus.CanActivate) action();
             });
         }
 
@@ -73,12 +123,18 @@ namespace SDGAdventure.FrontEnd
         private void OnEnable()
         {
             OnRectTransformDimensionsChange();
+            if (pause)
+            {
+                SwitchOpen = true;
+                BlockSwitch(false);
+            }
             loading = false;
             Refresh();
         }
 
         private void LateUpdate()
         {
+            if (blocked) return;
             var system = EventSystem.current;
             if (pageFocus.PointerTookOver()) navigating = false;
             if (pageFocus.ReadNavigation(out bool backwards))
@@ -93,12 +149,12 @@ namespace SDGAdventure.FrontEnd
         {
             if (dialog.activeSelf) return backwards ? confirm : cancel;
             if (backwards) return load.IsInteractable() ? load : back;
-            return occupiedCount > 0 ? rows[0].button : back;
+            return available.Count > 0 ? available[0] : back;
         }
 
         private void UpdateButtonModes()
         {
-            foreach (var action in actions) action.SetInputMode(navigating, dialog.activeSelf);
+            foreach (var action in actions) action.SetInputMode(navigating, blocked || dialog.activeSelf);
             if (dialog.activeSelf)
             {
                 ((SDGLoadButtonR1)cancel).SetInputMode(navigating, false);
@@ -124,15 +180,37 @@ namespace SDGAdventure.FrontEnd
             ScrollTo(0);
             // Keep occupied rows together, but always pass the original slot to the API.
             occupiedCount = 0;
+            available.Clear();
+            targets.Clear();
+            int playing = SDGSaveProgressRuntimeV1.PlayingSlot;
+            if (pause) playingLabel.text = playing < 0 ? "目前未綁定存檔" :
+                playing == 0 ? "遊玩中  ·  自動存檔" : $"遊玩中  ·  存檔 {playing:00}";
             SDGLoadRowR1 retainedRow = null;
             var emptySlots = new List<int>();
             for (int i = 1; i <= ManualSlots + 1; i++)
             {
                 int slot = i > ManualSlots ? 0 : i;
-                if (SDGSaveProgressRuntimeV1.TryReadSlot(slot, out var record))
+                SDGProgressRecordV1 record;
+                if (pause ? SDGSaveProgressRuntimeV1.TryReadLoadable(slot, out record, out _) :
+                    SDGSaveProgressRuntimeV1.TryReadSlot(slot, out record))
                 {
                     var row = rows[occupiedCount++];
                     row.Bind(slot, record, covers);
+                    if (pause && slot == playing)
+                    {
+                        row.title.text += "   ·   遊玩中";
+                        row.title.color = playingLabel.color;
+                        row.button.interactable = false;
+                    }
+                    else
+                    {
+                        available.Add(row.button);
+                        if (pause)
+                        {
+                            row.title.color = template.title.color;
+                            targets.Add(slot, new SDGSaveProgressRuntimeV1.SlotIdentity(record));
+                        }
+                    }
                     if (slot == retainedSlot && record.savedUtc == retainedStamp) retainedRow = row;
                 }
                 else emptySlots.Add(slot);
@@ -157,7 +235,7 @@ namespace SDGAdventure.FrontEnd
 
         private void SelectSlot(SDGLoadRowR1 row)
         {
-            if (loading || dialog.activeSelf) return;
+            if (loading || dialog.activeSelf || !row.button.IsInteractable()) return;
             if (!IsCurrent(row)) { Refresh("存檔已變更，請重新選擇。"); return; }
             Choose(row);
         }
@@ -167,7 +245,8 @@ namespace SDGAdventure.FrontEnd
             if (selected) selected.button.Mark(false);
             selected = row;
             status.text = "";
-            load.interactable = delete.interactable = row != null;
+            load.interactable = row != null;
+            delete.interactable = !pause && row != null;
             details.SetActive(row != null);
             noSelection.SetActive(row == null);
             preview.sprite = row ? row.cover.sprite : null;
@@ -178,15 +257,16 @@ namespace SDGAdventure.FrontEnd
             stamp.text = row ? row.stamp.text : "";
             if (row) row.button.Mark(true);
             Button target = row ? row.button : null;
-            Button first = occupiedCount > 0 ? rows[0].button : null;
-            Button last = occupiedCount > 0 ? rows[occupiedCount - 1].button : null;
-            Navigate(back, row ? target : last, row ? target : first, row ? load : null, row ? delete : null);
-            Navigate(delete, target, target, back, load);
-            Navigate(load, target, target, delete, back);
+            Button first = available.Count > 0 ? available[0] : null;
+            Button last = available.Count > 0 ? available[available.Count - 1] : null;
+            Navigate(back, row ? target : last, row ? target : first, row ? load : null,
+                row ? (pause ? load : delete) : null);
+            if (!pause) Navigate(delete, target, target, back, load);
+            Navigate(load, target, target, pause ? back : delete, back);
             Button rowEnd = row ? load : back;
-            for (int i = 0; i < occupiedCount; i++)
-                Navigate(rows[i].button, i > 0 ? rows[i - 1].button : back,
-                    i + 1 < occupiedCount ? rows[i + 1].button : rowEnd, back, rowEnd);
+            for (int i = 0; i < available.Count; i++)
+                Navigate(available[i], i > 0 ? available[i - 1] : back,
+                    i + 1 < available.Count ? available[i + 1] : rowEnd, back, rowEnd);
         }
 
         private void ScrollTo(float offset)
@@ -205,7 +285,8 @@ namespace SDGAdventure.FrontEnd
 
         public void Back()
         {
-            if (loading) return;
+            if (loading || blocked) return;
+            if (pause) { pause.Cancel(); return; }
             if (dialog.activeSelf) CancelDelete();
             else gameObject.SetActive(false);
         }
@@ -229,6 +310,7 @@ namespace SDGAdventure.FrontEnd
 
         private bool IsCurrent(SDGLoadRowR1 row)
         {
+            if (pause) return row && targets.TryGetValue(row.Slot, out var target) && target.TryResolve(out _);
             return row && owner == SDGSaveProfilesV2.ActiveId &&
                 SDGSaveProgressRuntimeV1.TryReadSlot(row.Slot, out var current) &&
                 current.savedUtc == row.SavedUtc;
@@ -248,6 +330,11 @@ namespace SDGAdventure.FrontEnd
             if (!selected || loading || dialog.activeSelf) return;
             int slot = selected.Slot;
             if (!IsCurrent(selected)) { Refresh("存檔已變更，請重新選擇。"); return; }
+            if (pause)
+            {
+                pause.ConfirmSwitch(targets[slot]);
+                return;
+            }
             if (!SDGSaveProgressRuntimeV1.TryLoad(slot, out string message))
             {
                 if (IsCurrent(selected)) status.text = message;

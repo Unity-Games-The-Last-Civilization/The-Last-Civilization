@@ -44,7 +44,7 @@ namespace SDGAdventure.FrontEnd
 
         [Header("Detected scene paths (WITHOUT .unity)")]
         public string[] levelScenePaths = new string[4];
-
+        // The pause menu outlives this controller's scene. Keep only the configured entry path.
         private const string MenuVersionLabel = "V2.6.2";
         private float statusUntil;
         private Texture2D runtimeThumbnail;
@@ -183,7 +183,7 @@ namespace SDGAdventure.FrontEnd
             Debug.Log("[SDG Menu R2] Main menu shown; version overlay V2.6.2 added.");
         }
 
-        public void StartNewGame() { LoadLevel(0); }
+        public void StartNewGame() => LoadLevel(0, true);
 
         public void ContinueGame()
         {
@@ -240,7 +240,7 @@ namespace SDGAdventure.FrontEnd
         public void LaunchLevel03() { LoadLevel(2); }
         public void LaunchLevel04() { LoadLevel(3); }
 
-        private void LoadLevel(int index)
+        private void LoadLevel(int index, bool newGame = false)
         {
             if (levelScenePaths == null || index < 0 || index >= levelScenePaths.Length
                 || string.IsNullOrEmpty(levelScenePaths[index]))
@@ -248,43 +248,9 @@ namespace SDGAdventure.FrontEnd
                 ShowStatus("此關卡尚未連結場景，請先設定關卡路徑");
                 return;
             }
-            LoadScene(levelScenePaths[index]);
-        }
-
-        private void LoadScene(string scenePath)
-        {
-            // SDG_FE_BUILD_INDEX_FIX_V1
-            if (string.IsNullOrEmpty(scenePath))
-            {
-                ShowStatus("關卡場景路徑未設定");
-                return;
-            }
-            string normalized = scenePath.Replace('\\', '/').Trim();
-            string assetPath = normalized.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)
-                ? normalized : normalized + ".unity";
-            int buildIndex = SceneUtility.GetBuildIndexByScenePath(assetPath);
-            if (buildIndex < 0)
-            {
-                Debug.LogError("[SDG Scene Index] Scene not enabled in Build Settings: " + assetPath);
-                ShowStatus("未登錄關卡場景：" + assetPath);
-                return;
-            }
-            if (!Application.CanStreamedLevelBeLoaded(buildIndex))
-            {
-                Debug.LogError("[SDG Scene Index] Build index cannot load: " + buildIndex + " | " + assetPath);
-                ShowStatus("無法載入關卡索引：" + buildIndex);
-                return;
-            }
-            try
-            {
-                Debug.Log("[SDG Scene Index] Loading index " + buildIndex + " | " + assetPath);
-                SceneManager.LoadScene(buildIndex);
-            }
-            catch (Exception e)
-            {
-                Debug.LogError("[SDG Scene Index] Scene load exception: " + e);
-                ShowStatus("載入關卡失敗，請檢查 Console");
-            }
+            string path = levelScenePaths[index].Replace('\\', '/').Trim();
+            if (!path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) path += ".unity";
+            if (!SDGSaveProgressRuntimeV1.StartFresh(path, newGame, out string error)) ShowStatus(error);
         }
 
         public void SetMasterVolume(float value)
@@ -296,7 +262,9 @@ namespace SDGAdventure.FrontEnd
 
         public void SetFullscreen(bool enabled) { Screen.fullScreen = enabled; }
 
-        public void QuitGame()
+        public void QuitGame() => ExitGame();
+
+        internal static void ExitGame()
         {
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;

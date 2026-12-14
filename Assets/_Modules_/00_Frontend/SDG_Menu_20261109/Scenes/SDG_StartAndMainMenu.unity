@@ -5397,8 +5397,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "WASD\uFF1A\u79FB\u52D5    \u6ED1\u9F20\uFF1A\u8996\u89D2    E\uFF1A\u4E92\u52D5   
-    F5\uFF1A\u624B\u52D5\u5B58\u6A94"
+  m_text: "WASD\uFF1A\u79FB\u52D5    \u6ED1\u9F20\uFF1A\u8996\u89D2    E\uFF1A\u4E92\u52D5"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -30740,8 +30739,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: "WASD\uFF1A\u79FB\u52D5    \u6ED1\u9F20\uFF1A\u8996\u89D2    E\uFF1A\u4E92\u52D5   
-    F5\uFF1A\u624B\u52D5\u5B58\u6A94"
+  m_Text: "WASD\uFF1A\u79FB\u52D5    \u6ED1\u9F20\uFF1A\u8996\u89D2    E\uFF1A\u4E92\u52D5"
 --- !u!222 &1604265099
 CanvasRenderer:
   m_ObjectHideFlags: 0

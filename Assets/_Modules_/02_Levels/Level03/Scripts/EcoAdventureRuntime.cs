@@ -185,6 +185,55 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         Instance = null;
     }
 
+    // Only a confirmed new session starts with the bootstrap inventory. Ordinary
+    // scene changes and checkpoint restores keep their existing ownership rules.
+    public void ResetForNewGame()
+    {
+        CancelReload();
+        inventory.Clear();
+        Array.Clear(quickSlots, 0, quickSlots.Length);
+        selectedSlot = 0;
+        inventoryOpen = false;
+        factoryPowered = weaponCrafted = false;
+        ammoInMagazine = MagazineCapacity;
+        reserveAmmo = 72; // Same reserve as the freshly bootstrapped runtime.
+        RestoreRecyclingLedgerFromSaveR1(new SDGC3ReceiptLedgerR1());
+        collectedWorkshopMaterials.Clear();
+        droppedMaterials.Clear();
+        droppedWeapon = null;
+        quickbarSuppressors.Clear();
+        presentedId = null;
+        nextShotTime = nextPlasmaShotTime = messageEnd = 0f;
+        totalShots = 0;
+        message = "";
+    }
+
+    // The frontend stores this alongside the existing inventory and recycling ledger.
+    // Only restore on a newly activated scene, never during an ordinary transition.
+    public string[] CaptureWorkshopAtBoundary()
+    {
+        var ids = new List<string>(collectedWorkshopMaterials);
+        ids.Sort(StringComparer.Ordinal);
+        return ids.ToArray();
+    }
+
+    public void RestoreLevelBoundary(string[] workshopIds, SDGC3ReceiptLedgerR1 ledger)
+    {
+        RestoreRecyclingLedgerFromSaveR1(ledger);
+        collectedWorkshopMaterials.Clear();
+        if (workshopIds != null)
+            foreach (var id in workshopIds)
+                if (IsWorkshopMaterial(id)) collectedWorkshopMaterials.Add(id);
+        droppedMaterials.Clear();
+        droppedWeapon = null;
+        quickbarSuppressors.Clear();
+        CancelReload();
+        inventoryOpen = false;
+        nextShotTime = nextPlasmaShotTime = messageEnd = 0f;
+        totalShots = 0;
+        message = "";
+    }
+
     private void SceneLoaded(Scene scene, LoadSceneMode mode)
     {
         // Level04's temporary gun must never leak into another level, selection menu, or save.
