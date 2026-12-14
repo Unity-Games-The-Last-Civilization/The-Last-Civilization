@@ -2922,9 +2922,10 @@ MonoBehaviour:
   list: {fileID: 2258766594098725694}
   template: {fileID: 7957077972792817231}
   covers:
-  - {fileID: 21300000, guid: addd04d1c1c5fc547b8a8d540e47a3d5, type: 3}
-  - {fileID: 21300000, guid: 2f16c4f8881c12d44a6d03dc1de1cc38, type: 3}
-  - {fileID: 21300000, guid: 5d92142bb68a6d744956b8d3d64e3772, type: 3}
+  - {fileID: 21300000, guid: 86441301e5b24bc485649dd807fb2870, type: 3}
+  - {fileID: 21300000, guid: f9779b4667b24314855d0fc92b918799, type: 3}
+  - {fileID: 21300000, guid: a6d615dab96e4c6eb6046d877805a3f8, type: 3}
+  - {fileID: 21300000, guid: 670a3bc62b5b46e3ad10131a33f5c2df, type: 3}
   back: {fileID: 2576927220191180785}
   delete: {fileID: 1890109574981672717}
   load: {fileID: 3880158396657364782}

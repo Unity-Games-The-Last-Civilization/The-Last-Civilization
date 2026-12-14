@@ -2,6 +2,7 @@
 using System.IO;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using TMPro;
 #if ENABLE_INPUT_SYSTEM
@@ -73,6 +74,12 @@ namespace SDGAdventure.FrontEnd
                 return;
             }
 
+            if (ConfirmingLaunch)
+            {
+                if (EscapeDown()) CloseOverwrite();
+                return;
+            }
+
             if (EscapeDown())
             {
                 if (AnyDialogOpen()) CloseDialogs();
@@ -84,6 +91,20 @@ namespace SDGAdventure.FrontEnd
                 statusUntil = 0;
                 statusText.text = string.Empty;
             }
+        }
+
+        // Let the input module finish the move before establishing the first focus.
+        private void LateUpdate()
+        {
+            if (!ConfirmingLaunch) return;
+            if (focus.PointerTookOver()) navigatingOverwrite = false;
+            if (focus.ReadNavigation(out _))
+            {
+                navigatingOverwrite = true;
+                if (!EventSystem.current.currentSelectedGameObject && no.IsInteractable()) no.Select();
+            }
+            no.SetInputMode(navigatingOverwrite, false);
+            yes.SetInputMode(navigatingOverwrite, false);
         }
 
         private static bool AnyKeyDown()
@@ -240,6 +261,78 @@ namespace SDGAdventure.FrontEnd
         public void LaunchLevel03() { LoadLevel(2); }
         public void LaunchLevel04() { LoadLevel(3); }
 
+        private GameObject overwrite;
+        private SDGLoadButtonR1 yes, no;
+        private SDGFrontendPageFocus focus;
+        private Action accept;
+        private bool returnToLevels, navigatingOverwrite;
+        internal bool ConfirmingLaunch => overwrite && overwrite.activeSelf;
+
+        private void CreateOverwrite()
+        {
+            // Clone only the inactive black/gold modal. No load/delete handlers are attached.
+            var template = Resources.Load<SDGLoadGameR1>("SDGLoadGameR1");
+            overwrite = Instantiate(template.dialog, mainMenuScreen.transform, false);
+            overwrite.name = "Confirm Auto Save";
+            var panel = overwrite.transform.Find("Panel");
+            yes = panel.Find("Confirm").GetComponent<SDGLoadButtonR1>();
+            no = panel.Find("Cancel").GetComponent<SDGLoadButtonR1>();
+            yes.caption.text = "是";
+            no.caption.text = "否";
+            focus = overwrite.AddComponent<SDGFrontendPageFocus>();
+            no.onClick.AddListener(() => { if (focus.CanActivate) CloseOverwrite(); });
+            yes.onClick.AddListener(() => { if (focus.CanActivate) accept?.Invoke(); });
+        }
+
+        private void ShowOverwrite(int original, int destination, Action launch)
+        {
+            if (!overwrite) CreateOverwrite();
+            returnToLevels = levelsDialog && levelsDialog.activeSelf;
+            if (returnToLevels) levelsDialog.SetActive(false);
+            accept = launch;
+            navigatingOverwrite = false;
+            var panel = overwrite.transform.Find("Panel");
+            panel.Find("Question").GetComponent<Text>().text = $"覆蓋第 {original} 關自動存檔？";
+            var note = panel.Find("BackupNote").GetComponent<Text>();
+            note.rectTransform.sizeDelta = new Vector2(1490, 100);
+            note.text = SDGSaveProgressRuntimeV1.AutoSaveEnabled
+                ? $"進入第 {destination} 關後將更新自動存檔" : $"自動存檔關閉，第 {destination} 關需確認儲存";
+            overwrite.transform.SetAsLastSibling();
+            yes.interactable = true;
+            no.caption.text = "否";
+            no.navigation = To(yes);
+            yes.navigation = To(no);
+            overwrite.SetActive(true);
+        }
+
+        private static Navigation To(Button other) => new Navigation
+        {
+            mode = Navigation.Mode.Explicit, selectOnLeft = other, selectOnRight = other,
+            selectOnUp = other, selectOnDown = other
+        };
+
+        private void CloseOverwrite()
+        {
+            accept = null;
+            overwrite.SetActive(false);
+            if (returnToLevels) levelsDialog.SetActive(true);
+        }
+
+        private void LaunchError(string message)
+        {
+            accept = null;
+            var panel = overwrite.transform.Find("Panel");
+            panel.Find("Question").GetComponent<Text>().text = "無法開始遊戲";
+            var note = panel.Find("BackupNote").GetComponent<Text>();
+            note.rectTransform.sizeDelta = new Vector2(1490, 100);
+            note.text = message;
+            yes.interactable = false;
+            no.navigation = To(no);
+            no.caption.text = "返回";
+            navigatingOverwrite = false;
+            focus.ResetPage();
+        }
+
         private void LoadLevel(int index, bool newGame = false)
         {
             if (levelScenePaths == null || index < 0 || index >= levelScenePaths.Length
@@ -250,7 +343,29 @@ namespace SDGAdventure.FrontEnd
             }
             string path = levelScenePaths[index].Replace('\\', '/').Trim();
             if (!path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) path += ".unity";
-            if (!SDGSaveProgressRuntimeV1.StartFresh(path, newGame, out string error)) ShowStatus(error);
+            if (ConfirmingLaunch) return;
+            var consent = SDGSaveProgressRuntimeV1.SlotIdentity.ObserveAuto();
+            void Launch()
+            {
+                if (!SDGSaveProgressRuntimeV1.StartFresh(path, newGame, consent, out string error))
+                {
+                    if (ConfirmingLaunch) LaunchError(error);
+                    else ShowStatus(error);
+                }
+                else if (ConfirmingLaunch)
+                {
+                    accept = null;
+                    yes.interactable = no.interactable = false;
+                }
+            }
+            if (consent.Missing) Launch();
+            else if (SDGSaveProgressRuntimeV1.TryReadLoadable(0, out var record, out _) && consent.Matches(record))
+                ShowOverwrite(record.levelNumber, index + 1, Launch);
+            else
+            {
+                ShowOverwrite(0, index + 1, null);
+                LaunchError("自動存檔無法驗證，已保留原檔。");
+            }
         }
 
         public void SetMasterVolume(float value)

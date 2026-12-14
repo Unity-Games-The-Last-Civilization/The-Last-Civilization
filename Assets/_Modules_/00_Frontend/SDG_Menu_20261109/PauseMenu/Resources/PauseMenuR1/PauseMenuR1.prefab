@@ -53,4 +53,5 @@ MonoBehaviour:
   stripes: {fileID: -2115190678519833048, guid: 5453ea18ef412df47a567044148504f0, type: 3}
   play: {fileID: 4530770355093785710, guid: 5453ea18ef412df47a567044148504f0, type: 3}
   gear: {fileID: 8283128834614850637, guid: 5453ea18ef412df47a567044148504f0, type: 3}
+  warningPanel: {fileID: 21300000, guid: 298b553478ca4a2989ba465828a9dfac, type: 3}
   power: {fileID: -371230967553903899, guid: 5453ea18ef412df47a567044148504f0, type: 3}

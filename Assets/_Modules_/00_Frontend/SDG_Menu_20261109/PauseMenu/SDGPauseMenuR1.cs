@@ -25,6 +25,7 @@ namespace SDGAdventure.FrontEnd
 
         private PlayerPauseMenu owner;
         private CanvasGroup main, dialog;
+        [SerializeField] private Sprite warningPanel;
         private Image mission;
         private Text feedback, title, question, note;
         private RectTransform controls, prompt;
@@ -235,7 +236,7 @@ namespace SDGAdventure.FrontEnd
             }
             back = Button(controls, "Back", "返回", 415, 731, 300, 56, () => Cancel());
 
-            prompt = Panel("Prompt", 748, 368);
+            prompt = Panel("Prompt", 748, 368, warningPanel);
             title = Label(prompt, "", 48, 18, 658, 58, 25, 3);
             title.color = Gold;
             question = Label(prompt, "", 48, 89, 656, 64, 30, 2, TextAnchor.MiddleCenter);
@@ -245,11 +246,29 @@ namespace SDGAdventure.FrontEnd
             options.Add(Button(prompt, "No", "否", 176, 278, 396, 54, () => Cancel()));
         }
 
-        private RectTransform Panel(string name, float width, float height)
+        private static void PanelBackground(RectTransform rect, Sprite artwork)
+        {
+            if (!artwork)
+            {
+                Full(rect, "Border", Gold);
+                ImageAt(rect, "Surface", 2, 2, rect.rect.width - 4, rect.rect.height - 4, Dark);
+                return;
+            }
+
+            var image = Full(rect, "Surface", Color.white);
+            image.raycastTarget = false;
+            image.sprite = artwork;
+            image.type = Image.Type.Sliced;
+            image.pixelsPerUnitMultiplier = 3.2f;
+            // Offset only the transparent margins of the 1776 x 886 warning sprite.
+            image.rectTransform.offsetMin = new Vector2(-112, -118) / image.pixelsPerUnitMultiplier;
+            image.rectTransform.offsetMax = new Vector2(114, 139) / image.pixelsPerUnitMultiplier;
+        }
+
+        private RectTransform Panel(string name, float width, float height, Sprite artwork = null)
         {
             var rect = Center(dialog.transform, name, width, height);
-            Full(rect, "Border", Gold);
-            ImageAt(rect, "Surface", 2, 2, width - 4, height - 4, Dark);
+            PanelBackground(rect, artwork);
             ImageAt(rect, "Rule", 45, 83, width - 90, 1, new Color(1, 1, 1, .4f));
             return rect;
         }
@@ -429,22 +448,23 @@ namespace SDGAdventure.FrontEnd
             scaler.referenceResolution = new Vector2(1672, 941);
             Full(host.transform, "Shade", new Color(0, 0, 0, .92f));
             var panel = Center(host.transform, "Failure", 760, 240);
-            Full(panel, "Border", Gold);
-            ImageAt(panel, "Surface", 2, 2, 756, 236, Dark);
+            PanelBackground(panel, Resources.Load<SDGPauseMenuR1>("PauseMenuR1/PauseMenuR1")?.warningPanel);
             Label(panel, "讀取失敗，無法還原關卡。請返回主選單重新讀取。", 0, 10, 760, 100, 26,
                 0, TextAnchor.MiddleCenter).color = Gold;
             var button = Rect(panel, "Home", 200, 132, 360, 62).gameObject.AddComponent<Button>();
             button.targetGraphic = Full(button.transform, "Face", Gold);
             Label(button.transform, "返回主選單", 0, 0, 360, 62, 24, 0, TextAnchor.MiddleCenter).color = Dark;
+            var focus = host.AddComponent<SDGFrontendPageFocus>();
+            focus.SingleAction = button;
             button.onClick.AddListener(() =>
             {
+                if (!focus.CanActivate) return;
                 button.interactable = false;
                 SceneManager.LoadScene(OfficialFrontEndSession.ScenePath);
             });
             if (PlayerInputService.Instance) PlayerInputService.Instance.SetContext(PlayerInputContext.UI);
             PlayerCursor.LockState = CursorLockMode.None;
             Cursor.visible = true;
-            button.Select();
         }
 
         public bool Cancel()

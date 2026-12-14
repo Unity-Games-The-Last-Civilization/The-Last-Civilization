@@ -27,7 +27,7 @@ namespace SDGAdventure.FrontEnd
             if (record == null) return;
 
             // The legacy last-save PNG is global and has no owner or slot identity.
-            cover.sprite = covers[Mathf.Max(0, slot - 1) % covers.Length];
+            cover.sprite = covers[record.levelNumber - 1];
             title.text = slot == 0 ? "自動存檔" : $"存檔 {slot:00}";
             level.text = $"Level {record.levelNumber:00}";
             if (ModuleRegistry.TryGetByScene(record.scenePath, out var module))

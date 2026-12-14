@@ -147,7 +147,7 @@ namespace SDGAdventure.FrontEnd
 
         private bool IsMainPageVisible()
         {
-            return frontEnd.mainMenuScreen.activeInHierarchy &&
+            return frontEnd.mainMenuScreen.activeInHierarchy && !frontEnd.ConfirmingLaunch &&
                 !frontEnd.settingsDialog.activeSelf && !frontEnd.creditsDialog.activeSelf &&
                 !(frontEnd.levelsDialog && frontEnd.levelsDialog.activeSelf) &&
                 !(startPopup && startPopup.activeSelf) && !SaveOpen &&
@@ -882,6 +882,14 @@ namespace SDGAdventure.FrontEnd
     internal sealed class SDGFrontendPageFocus : MonoBehaviour, ICanvasRaycastFilter
     {
         private int pageFrame = -1;
+        internal Button SingleAction { private get; set; }
+
+        private void LateUpdate()
+        {
+            if (SingleAction && SingleAction.IsInteractable() && ReadNavigation(out _) &&
+                !EventSystem.current.currentSelectedGameObject) SingleAction.Select();
+        }
+
 #if ENABLE_INPUT_SYSTEM
         private bool waitForMoveRelease, waitForClickRelease, waitForPointer;
         private Vector2? initialPointer, previousPointer;
@@ -939,7 +947,16 @@ namespace SDGAdventure.FrontEnd
             var pointer = ui?.point?.action?.ReadValue<Vector2>();
             bool moved = previousPointer.HasValue && pointer != previousPointer;
             previousPointer = pointer;
-            return moved || ui?.leftClick?.action?.WasPressedThisFrame() == true;
+            if (!moved && ui?.leftClick?.action?.WasPressedThisFrame() != true) return false;
+
+            // Primary actions stop drawing keyboard focus in pointer mode. Do not
+            // leave an invisible submit target, or disturb a save row selection.
+            var system = EventSystem.current;
+            var selected = system ? system.currentSelectedGameObject : null;
+            if (selected && selected.transform.IsChildOf(transform) &&
+                selected.TryGetComponent<SDGLoadButtonR1>(out var button) && button.primary)
+                system.SetSelectedGameObject(null);
+            return true;
 #else
             return false;
 #endif

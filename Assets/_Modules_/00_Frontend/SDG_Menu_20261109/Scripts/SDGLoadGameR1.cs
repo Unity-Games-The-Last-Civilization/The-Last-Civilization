@@ -69,6 +69,7 @@ namespace SDGAdventure.FrontEnd
 
         private void OnDisable()
         {
+            SDGSaveProgressRuntimeV1.SlotWritten -= OnSlotWritten;
             if (!ReferenceEquals(pause, null)) SwitchOpen = false;
         }
         private bool navigating;
@@ -129,7 +130,29 @@ namespace SDGAdventure.FrontEnd
                 BlockSwitch(false);
             }
             loading = false;
+            SDGSaveProgressRuntimeV1.SlotWritten += OnSlotWritten;
             Refresh();
+        }
+
+        private void OnSlotWritten()
+        {
+            // A pause confirmation owns focus until it returns or changes scenes.
+            var system = EventSystem.current;
+            var prior = system ? system.currentSelectedGameObject : null;
+            var priorRow = prior ? prior.GetComponentInParent<SDGLoadRowR1>() : null;
+            int slot = priorRow ? priorRow.Slot : -1;
+            float scroll = list.content.anchoredPosition.y;
+            Refresh(status.text, true, false);
+            ScrollTo(scroll);
+            if (!system || blocked || !prior || !prior.transform.IsChildOf(transform)) return;
+            if (slot >= 0)
+            {
+                var row = rows.Find(r => r.Slot == slot && r.button.IsInteractable());
+                prior = row ? row.button.gameObject : null;
+            }
+            if (prior && prior.activeInHierarchy && prior.TryGetComponent<Button>(out var button) && button.IsInteractable())
+                button.Select();
+            else system.SetSelectedGameObject(null);
         }
 
         private void LateUpdate()
@@ -169,11 +192,12 @@ namespace SDGAdventure.FrontEnd
             UpdateButtonModes();
         }
 
-        private void Refresh(string message = "", bool retainSelection = false)
+        private void Refresh(string message = "", bool retainSelection = false, bool resetFocus = true)
         {
             string activeOwner = SDGSaveProfilesV2.ActiveId;
             int retainedSlot = retainSelection && selected && owner == activeOwner ? selected.Slot : -1;
             string retainedStamp = retainedSlot >= 0 ? selected.SavedUtc : null;
+            targets.TryGetValue(retainedSlot, out var target);
             owner = activeOwner;
             dialog.SetActive(false);
             selected = null;
@@ -191,8 +215,7 @@ namespace SDGAdventure.FrontEnd
             {
                 int slot = i > ManualSlots ? 0 : i;
                 SDGProgressRecordV1 record;
-                if (pause ? SDGSaveProgressRuntimeV1.TryReadLoadable(slot, out record, out _) :
-                    SDGSaveProgressRuntimeV1.TryReadSlot(slot, out record))
+                if (SDGSaveProgressRuntimeV1.TryReadLoadable(slot, out record, out _))
                 {
                     var row = rows[occupiedCount++];
                     row.Bind(slot, record, covers);
@@ -205,13 +228,11 @@ namespace SDGAdventure.FrontEnd
                     else
                     {
                         available.Add(row.button);
-                        if (pause)
-                        {
-                            row.title.color = template.title.color;
-                            targets.Add(slot, new SDGSaveProgressRuntimeV1.SlotIdentity(record));
-                        }
+                        if (pause) row.title.color = template.title.color;
+                        targets.Add(slot, new SDGSaveProgressRuntimeV1.SlotIdentity(record));
                     }
-                    if (slot == retainedSlot && record.savedUtc == retainedStamp) retainedRow = row;
+                    if (slot == retainedSlot && record.savedUtc == retainedStamp &&
+                        target != null && target.Matches(record) && (!pause || slot != playing)) retainedRow = row;
                 }
                 else emptySlots.Add(slot);
             }
@@ -224,7 +245,7 @@ namespace SDGAdventure.FrontEnd
             Choose(retainedRow);
             status.text = message;
             if (selected) Reveal(selected);
-            ResetPageFocus();
+            if (resetFocus) ResetPageFocus();
         }
 
         private static void Navigate(Button b, Button up, Button down, Button left, Button right)
@@ -310,10 +331,10 @@ namespace SDGAdventure.FrontEnd
 
         private bool IsCurrent(SDGLoadRowR1 row)
         {
-            if (pause) return row && targets.TryGetValue(row.Slot, out var target) && target.TryResolve(out _);
-            return row && owner == SDGSaveProfilesV2.ActiveId &&
-                SDGSaveProgressRuntimeV1.TryReadSlot(row.Slot, out var current) &&
-                current.savedUtc == row.SavedUtc;
+            if (!row || owner != SDGSaveProfilesV2.ActiveId || !targets.TryGetValue(row.Slot, out var target))
+                return false;
+            if (pause) return target.TryResolve(out _);
+            return SDGSaveProgressRuntimeV1.TryReadLoadable(row.Slot, out var current, out _) && target.Matches(current);
         }
 
         private void ConfirmDelete()
