@@ -757,6 +757,78 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         AddItem(id, name, 1);
     }
 
+    [Serializable]
+    public sealed class WorldDrop
+    {
+        public string id;
+        public Vector3 position, velocity, angularVelocity;
+        public Quaternion rotation;
+    }
+
+    internal List<WorldDrop> CaptureWorldDrops(Scene scene)
+    {
+        var drops = new List<WorldDrop>();
+        void Capture(Component pickup, string id)
+        {
+            if (!pickup || pickup.gameObject.scene != scene || !pickup.gameObject.activeInHierarchy ||
+                !pickup.TryGetComponent(out Rigidbody body) || body.isKinematic || Has(id))
+                throw new InvalidOperationException("Unstable dropped item.");
+            drops.Add(new WorldDrop { id = id, position = body.position, rotation = body.rotation,
+                velocity = body.velocity, angularVelocity = body.angularVelocity });
+        }
+        if (droppedWeapon) Capture(droppedWeapon, WeaponId);
+        foreach (var material in droppedMaterials) Capture(material, material.CheckpointId);
+        drops.Sort((x, y) => string.CompareOrdinal(x.id, y.id));
+        return drops;
+    }
+
+    // Re-register original pickup components without consuming or granting items.
+    internal void RestoreWorldDrops(List<WorldDrop> drops, CharacterController player)
+    {
+        if (droppedWeapon || droppedMaterials.Count != 0 || !player)
+            throw new InvalidOperationException("Invalid drop owner.");
+        foreach (var drop in drops)
+        {
+            bool quantum = drop.id == WeaponId;
+            if (Has(drop.id) || (!quantum && !IsWorkshopMaterial(drop.id)))
+                throw new InvalidOperationException("Invalid dropped item.");
+            var world = new GameObject(quantum ? "DroppedQuantumProjector" : "DroppedWorkshopMaterial_" + drop.id);
+            world.SetActive(false);
+            SceneManager.MoveGameObjectToScene(world, player.gameObject.scene);
+            try
+            {
+                if (quantum)
+                {
+                    var pickup = world.AddComponent<EcoQuantumWorldPickup>();
+                    pickup.Prepare(this, drop.position, drop.rotation, player);
+                    if (world.scene.path == Level04ScenePath)
+                        world.AddComponent<SDGAdventure.Level04.Level04ProximityHint>();
+                    world.SetActive(true);
+                    pickup.Launch(drop.velocity, player);
+                    droppedWeapon = pickup;
+                    pickup.Commit();
+                }
+                else
+                {
+                    var pickup = world.AddComponent<EcoMaterialWorldPickup>();
+                    if (!pickup.Prepare(this, drop.id, MaterialName(drop.id), FindMaterialVisual(drop.id),
+                        drop.position, drop.rotation)) throw new InvalidOperationException("Missing material visual.");
+                    world.SetActive(true);
+                    pickup.Launch(drop.velocity, player);
+                    droppedMaterials.Add(pickup);
+                    pickup.Commit();
+                }
+                world.GetComponent<Rigidbody>().angularVelocity = drop.angularVelocity;
+            }
+            catch
+            {
+                world.SetActive(false);
+                Destroy(world);
+                throw;
+            }
+        }
+    }
+
     private bool TryDropQuantumWeapon()
     {
         if (!activeCamera || (activeCamera.gameObject.scene.name != "C_Main" &&
@@ -1151,30 +1223,39 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         return (selectedSlot == index && !CarryingLevel04TaskItem ? "▼ " : "") + binding + "  " + name;
     }
 
+    private GUISkin inventorySkin;
+    private GUIStyle quickSlotStyle, inventoryBoxStyle, inventoryLabelStyle, inventoryButtonStyle;
     private void OnGUI()
     {
         if (Instance != this || activeCamera == null || C3GridTerminal.IsViewing) return;
         PlayerPauseMenu menu = activeCamera.GetComponentInParent<PlayerPauseMenu>();
         if (menu != null && menu.State != PlayerMenuState.Playing) return;
-        Font font = PlayerGuiFont.Load();
-        if (GUI.skin != null && font != null) GUI.skin.font = font;
+        if (inventorySkin != GUI.skin)
+        {
+            inventorySkin = GUI.skin;
+            Font font = PlayerGuiFont.Load();
+            inventoryBoxStyle = new GUIStyle(inventorySkin.box) { font = font };
+            quickSlotStyle = new GUIStyle(inventoryBoxStyle) { wordWrap = true };
+            inventoryLabelStyle = new GUIStyle(inventorySkin.label) { font = font };
+            inventoryButtonStyle = new GUIStyle(inventorySkin.button) { font = font };
+        }
         if (C3CompletionScreen.BlocksGameplayInputThisFrame && !inventoryOpen)
             return;
         int width = Screen.width, height = Screen.height;
         if (!QuickbarSuppressed) for (int i = 0; i < 5; i++)
         {
             float x = width * 0.5f - 250f + i * 100f;
-            GUI.Box(new Rect(x, height - 70f, 98f, 54f), QuickSlotDisplay(i));
+            GUI.Box(new Rect(x, height - 70f, 98f, 54f), QuickSlotDisplay(i), quickSlotStyle);
         }
         if (WeaponEquipped())
         {
             GUI.Box(new Rect(12, height - 80, 200, 50),
                 "槍內 " + ammoInMagazine + "/" + MagazineCapacity +
-                "  |  備用 " + reserveAmmo);
+                "  |  備用 " + reserveAmmo, inventoryBoxStyle);
         }
 
         if (Time.unscaledTime < messageEnd)
-            GUI.Box(new Rect(width * 0.5f - 250, 55, 500, 40), message);
+            GUI.Box(new Rect(width * 0.5f - 250, 55, 500, 40), message, inventoryBoxStyle);
 
         if (GameplayEnabled() && activeCamera != null)
         {
@@ -1185,7 +1266,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             if (nearby != null)
             {
                 GUI.Box(new Rect(width * 0.5f - 230, height - 165, 460, 42),
-                    "附近發現：" + nearby.MaterialDisplayName + "｜" + nearby.Prompt);
+                    "附近發現：" + nearby.MaterialDisplayName + "｜" + nearby.Prompt, inventoryBoxStyle);
             }
             else if (Physics.Raycast(activeCamera.transform.position,
                 activeCamera.transform.forward, out RaycastHit target, 3.5f,
@@ -1195,7 +1276,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
                     target.collider.GetComponentInParent<EcoWorkshopInteractable>();
                 if (bench != null && bench.isActiveAndEnabled && !bench.IsMaterialCache)
                     GUI.Box(new Rect(width * 0.5f - 190, height - 165, 380, 42),
-                        bench.Prompt);
+                        bench.Prompt, inventoryBoxStyle);
             }
         }
         if (!inventoryOpen) return;
@@ -1203,25 +1284,25 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         float px = width * 0.5f - 270, py = Mathf.Max(30, height * 0.5f - 260);
         string carriedTask = CarriedTaskItemText;
         float taskOffset = string.IsNullOrEmpty(carriedTask) ? 0f : 24f;
-        GUI.Box(new Rect(px, py, 540, 520 + taskOffset), "背包 INVENTORY");
+        GUI.Box(new Rect(px, py, 540, 520 + taskOffset), "背包 INVENTORY", inventoryBoxStyle);
         GUI.Label(new Rect(px + 24, py + 36, 490, 24),
-            "先選擇快捷欄，背包開啟後點選物品裝備。");
-        if (taskOffset > 0f) GUI.Label(new Rect(px + 24, py + 62, 490, 24), carriedTask);
+            "先選擇快捷欄，背包開啟後點選物品裝備。", inventoryLabelStyle);
+        if (taskOffset > 0f) GUI.Label(new Rect(px + 24, py + 62, 490, 24), carriedTask, inventoryLabelStyle);
         for (int i = 0; i < inventory.Count && i < 12; i++)
         {
             InventoryItem entry = inventory[i];
             if (GUI.Button(new Rect(px + 24, py + 66 + taskOffset + i * 32f, 488, 29),
-                entry.name + "  ×" + entry.quantity))
+                entry.name + "  ×" + entry.quantity, inventoryButtonStyle))
             {
                 AssignQuickSlot(selectedSlot, entry.id);
             }
         }
         if (GUI.Button(new Rect(px + 24, py + 452 + taskOffset, 231, 36),
-            "清空目前快捷欄（空手）"))
+            "清空目前快捷欄（空手）", inventoryButtonStyle))
         {
             AssignQuickSlot(selectedSlot, null);
         }
-        if (GUI.Button(new Rect(px + 283, py + 452 + taskOffset, 229, 36), "關閉背包"))
+        if (GUI.Button(new Rect(px + 283, py + 452 + taskOffset, 229, 36), "關閉背包", inventoryButtonStyle))
             ToggleInventory();
     }
 }
@@ -1308,6 +1389,7 @@ public sealed class EcoMaterialWorldPickup : C3Interactable
     private Rigidbody body;
     private BoxCollider volume;
     private bool committed;
+    internal string CheckpointId => itemId;
     public override string DisplayName => itemName;
 
     public bool Prepare(EcoAdventureRuntime runtime, string id, string name, Transform source,

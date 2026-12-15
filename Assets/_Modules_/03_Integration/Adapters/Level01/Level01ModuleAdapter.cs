@@ -72,6 +72,23 @@ public sealed class Level01ModuleAdapter : MonoBehaviour, IModuleAdapter
         var result = new ModuleResult { ModuleId = ModuleId, Completed = true,
             CollectedParts = detector.CollectedCount, PlaySeconds = Time.time - startTime };
         if (!coordinator.ReportCompletion(this, result)) return;
+        ShowCompletion(ContinueToNext);
+    }
+
+    // Reopen the verified result without publishing a second Completed event.
+    internal void RestoreCompletion()
+    {
+        if (completed || !coordinator || !detector.IsAllTreasuresFound() || !powerDoor.IsOpen)
+            throw new InvalidOperationException("Invalid restored completion.");
+        ShowCompletion(() =>
+        {
+            if (coordinator && !coordinator.TryLaunch(Level02ModuleAdapter.Id, out string error))
+                Debug.LogWarning("[SDG Next] " + error);
+        });
+    }
+
+    private void ShowCompletion(Action next)
+    {
         completed = true;
         previousTimeScale = Time.timeScale;
         Time.timeScale = 0f;
@@ -79,10 +96,10 @@ public sealed class Level01ModuleAdapter : MonoBehaviour, IModuleAdapter
         PlayerCursor.LockState = CursorLockMode.None;
         Cursor.visible = true;
         completionView = gameObject.AddComponent<Level01CompletionView>();
-        completionView.Show(ReturnToSelection, Restart, ContinueToNext);
+        completionView.Show(ReturnToSelection, Restart, next);
     }
 
-    private void UpdateTasks()
+    internal void UpdateTasks()
     {
         if (journal == null || detector == null) return;
         journal.SetTasks(new[] { new PlayerTaskItem("level01_recycle", "回收垃圾",

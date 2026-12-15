@@ -28,6 +28,15 @@ public class NewDoor : MonoBehaviour
 
     private bool isMoving = false;           // 用來判斷門是否正在轉動中（避免重複觸發）
     public bool IsMoving => isMoving;
+    internal bool OpenAtCheckpoint => DoorOpen;
+
+    internal void RestoreCheckpoint(bool open, Quaternion right, Quaternion left)
+    {
+        if (isMoving || !RDF || !LDF) throw new System.InvalidOperationException("Fence unavailable.");
+        DoorOpen = open;
+        RDF.localRotation = right;
+        LDF.localRotation = left;
+    }
 
 
 

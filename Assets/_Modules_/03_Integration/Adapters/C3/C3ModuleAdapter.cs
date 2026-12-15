@@ -105,7 +105,7 @@ namespace SDGAdventure.C3
             reported = coordinator.ReportCompletion(this, result);
         }
 
-        private void RefreshTasks()
+        internal void RefreshTasks()
         {
             if (journal == null || progress == null || puzzle == null || device == null) return;
             journal.SetTasks(new[]

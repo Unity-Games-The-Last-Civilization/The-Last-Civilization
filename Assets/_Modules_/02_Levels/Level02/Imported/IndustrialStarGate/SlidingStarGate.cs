@@ -57,6 +57,14 @@ public sealed class SlidingStarGate : MonoBehaviour
         closeSound = Resources.Load<AudioClip>("FactorySounds/GateClose");
     }
 
+    internal void RestoreCheckpointGeometry()
+    {
+        if (!enabled || !returnBarrier || !leftLeaf || !rightLeaf)
+            throw new System.InvalidOperationException("Star gate unavailable.");
+        returnBarrier.enabled = state == GateState.Closing || state == GateState.Locked;
+        MoveLeaves();
+    }
+
     public bool Open()
     {
         if (!enabled || state == GateState.Locked || state == GateState.Closing) return false;
