@@ -191,9 +191,9 @@ namespace SDGAdventure.ExperienceV2
                 if (gate != null)
                 {
                     SetTarget(gate.transform, "出口閘門");
-                    instructions.text = "星星已全部放妥！前往出口閘門。" + DescribeDirection(from) + "\nF2 導航開關｜F3 詳細說明";
+                    instructions.text = "星星已全部放妥！對準出口鐵捲門按互動鍵。" + DescribeDirection(from) + "\nF2 導航開關｜F3 詳細說明";
                 }
-                else instructions.text = "星星已全部放妥！尋找已開啟的閘門通關。";
+                else instructions.text = "星星已全部放妥！對準出口鐵捲門按互動鍵通關。";
                 return;
             }
             if (carrying)

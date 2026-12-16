@@ -96,7 +96,10 @@ namespace SDGAdventure.FrontEnd
             return !bag.items.Exists(x => x.id == EcoAdventureRuntime.WeaponId) || bag.weaponCrafted;
         }
 
-        private static bool CanReconstruct(SDGProgressRecordV1 record)
+        private static bool CanReconstruct(SDGProgressRecordV1 record) =>
+            ValidPassages(record, out bool remoteDrop) && ValidChapter(record, remoteDrop);
+
+        private static bool ValidChapter(SDGProgressRecordV1 record, bool remoteDrop = false, bool archived = false)
         {
             int level = record.levelNumber;
             if (!ModuleRegistry.TryGetByScene(record.scenePath, out var module) ||
@@ -136,8 +139,11 @@ namespace SDGAdventure.FrontEnd
                         (drop.id == EcoAdventureRuntime.WeaponId ? !bag.weaponCrafted :
                         level != 3 || !MaterialId(drop.id) || record.workshop == null ||
                         !record.workshop.Contains(drop.id))) return false;
-                if (bag.weaponCrafted != (keys.Contains(EcoAdventureRuntime.WeaponId) ||
-                    bag.items.Exists(x => x.id == EcoAdventureRuntime.WeaponId))) return false;
+                bool inRoom = keys.Contains(EcoAdventureRuntime.WeaponId) ||
+                    bag.items.Exists(x => x.id == EcoAdventureRuntime.WeaponId);
+                // Archived inventories are historical. Only the live bag or a single
+                // verified world drop can account for the player's earned item.
+                if (!archived && ((remoteDrop && inRoom) || bag.weaponCrafted != (remoteDrop || inRoom))) return false;
             }
             if (level < 4)
             {
@@ -290,7 +296,8 @@ namespace SDGAdventure.FrontEnd
                     Require(BindProgress(true), "checkpoint observers");
                     switching = restoreHealthPending = false;
                     restoreRoutine = null;
-                    bool paused = completed || (record.levelNumber == 4 && record.health == 0);
+                    // A saved receipt does not reopen a completion screen. Leave the exit usable.
+                    bool paused = record.levelNumber == 4 && record.health == 0;
                     Time.timeScale = paused ? 0f : 1f;
                     PlayerInputService.Instance.SetContext(paused ? PlayerInputContext.UI : PlayerInputContext.Gameplay);
                     PlayerCursor.LockState = paused ? CursorLockMode.None : CursorLockMode.Locked;
@@ -398,10 +405,12 @@ namespace SDGAdventure.FrontEnd
                     return gate.IsLocked;
                 case 3:
                     VerifyFactory(path, world, journal);
-                    return false;
+                    return extra != null && extra.completedThisVisit;
                 default:
                     VerifyFourth(path, record.level04World, journal);
-                    return record.level04World.completedQuestions == 5;
+                    if (record.checkpoint == null || !record.checkpoint.completedThisVisit) return false;
+                    FindSceneComponent<Level04ModuleAdapter>(path).RestoreCompletion();
+                    return true;
             }
         }
 

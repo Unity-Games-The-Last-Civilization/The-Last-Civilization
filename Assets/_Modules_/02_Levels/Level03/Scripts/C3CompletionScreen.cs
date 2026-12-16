@@ -10,7 +10,7 @@ namespace C3TreasurePuzzle
         [SerializeField] private C3TreasureProgress progress;
         [SerializeField] private C3PuzzleState puzzle;
         [SerializeField] private C3DeviceState device;
-        private bool visible;
+        private bool visible = false;
         private bool restarting;
         private static C3CompletionScreen active;
         public bool Visible => visible;
@@ -39,14 +39,8 @@ namespace C3TreasurePuzzle
             if (active == this) active = null;
         }
 
-        public void Show()
-        {
-            if (visible || C3ExitTrigger.TransitionActive || device == null || !device.LevelCompleted) return;
-            visible = true;
-            active = this;
-            PlayerCursor.LockState = CursorLockMode.None;
-            Cursor.visible = true;
-        }
+        // The legacy panel remains available to the UI layout, but never opens on completion.
+        public void Show() { }
 
         public void RestartLevel()
         {
@@ -60,13 +54,6 @@ namespace C3TreasurePuzzle
                 restarting = false;
                 Debug.LogError("C3 restart failed: " + error);
             }
-        }
-
-        public void ContinueToNext()
-        {
-            if (!visible || restarting || ModuleCoordinator.Instance == null) return;
-            if (!ModuleCoordinator.Instance.TryLaunchNext(out string error))
-                Debug.LogWarning("C3 next level unavailable: " + error);
         }
 
         public void ReturnToSelection()

@@ -130,6 +130,10 @@ namespace SDGAdventure.FrontEnd
         public SDGLevelEntryV1 entry;
         public string[] workshop;
         public SDGCheckpointM4 checkpoint;
+        // Optional extension. Other chapters are flat, validated V2 JSON snapshots.
+        public int routeVersion, passageMask;
+        public bool separateLegacyFactory;
+        public string[] otherChapters;
         [NonSerialized] internal string fileHash;
     }
 
@@ -242,6 +246,7 @@ namespace SDGAdventure.FrontEnd
         private void BeginSession(Scene scene)
         {
             pendingRestore = null;
+            ResetPassages();
             playing = autoSlot = launchAuto;
             if (launch == Launch.NewGame)
             {
@@ -282,7 +287,7 @@ namespace SDGAdventure.FrontEnd
             var bag = EcoAdventureRuntime.Instance;
             bag.RestoreLevelBoundary(entry.workshop, entry.ledger);
             RestoreLevel04Inventory(entry.inventory);
-            completedMask = entry.completedMask;
+            completedMask = entry.completedMask | passageMask;
             PlayerPrefs.SetInt(SDGFrontEndSaveBridge.KeyXP, entry.xp);
             PlayerPrefs.SetInt(SDGFrontEndSaveBridge.KeyXPMax, entry.xpMax);
             SDGFrontEndPlayerVitals.ReportHealth(entry.health, entry.healthMax);
@@ -647,12 +652,12 @@ namespace SDGAdventure.FrontEnd
                 return;
             }
             // A completion screen pauses the game in the same callback as ReportCompletion.
-            if ((Time.timeScale <= 0 && (pending & Checkpoint.Complete) == 0) ||
+            if (SDGAdventure.Shared.RollingDoorExit.DepartureInProgress ||
+                (Time.timeScale <= 0 && (pending & Checkpoint.Complete) == 0) ||
                 SDGPauseMenuR1.PauseVisible || SDGLoadGameR1.SwitchOpen || SDGSaveSlotsOverlayV5.IsOpen ||
                 TerminalBlocksSave(sessionLevel) || (detector && detector.IsAnimating) || (door && door.IsBusy) ||
                 (sessionLevel == 1 && Level01Input.IsBusy) ||
                 (sessionLevel == 3 && (C3TreasurePuzzle.C3PuzzleConsole.BlocksGameplayInputThisFrame ||
-                    C3TreasurePuzzle.C3ExitTrigger.TransitionActive ||
                     (factory.CanLeave && !EcoAdventureRuntime.Instance.factoryPowered)))) return;
 
             var reasons = pending;
@@ -669,8 +674,8 @@ namespace SDGAdventure.FrontEnd
                 (seen & Checkpoint.Complete) != 0) return;
             completedMask |= 1 << (sessionLevel - 1);
             PersistSummary();
-            // D gate immediately loads the next module. Never capture a black transition.
-            if (sessionLevel == 3)
+            // These exits immediately load the next module. Persist the receipt and let the next entry save.
+            if (sessionLevel >= 1 && sessionLevel <= 3)
             {
                 seen |= Checkpoint.Complete;
                 pending = Checkpoint.None;
@@ -702,6 +707,11 @@ namespace SDGAdventure.FrontEnd
                     return;
                 }
             }
+            if (arrival != null)
+            {
+                StartArrival(scene);
+                return;
+            }
             if (launch != Launch.None && launchPath == scene.path &&
                 (launch == Launch.Restart || (launchAuto != null && launchAuto.Owned)))
             {
@@ -719,6 +729,7 @@ namespace SDGAdventure.FrontEnd
             }
             else if (pendingRestore == null)
             {
+                ResetPassages();
                 playing = autoSlot = null;
                 entry = null;
             }
@@ -801,6 +812,41 @@ namespace SDGAdventure.FrontEnd
             return SaveCore(slot, expected, out message);
         }
 
+        private static SDGProgressRecordV1 CaptureCurrent(int slot, Scene scene, int level, Component player)
+        {
+            // Only Level04 has a damage receiver. Other chapters carry the profile summary.
+            var hp = player.GetComponent<Level04PlayerHealth>();
+            if (level == 4 && (!hp || !hp.isActiveAndEnabled))
+                throw new InvalidOperationException("Level04 health unavailable.");
+            int liveHealth = hp ? hp.CurrentHealth : PlayerPrefs.GetInt(SDGFrontEndPlayerVitals.HealthKey, 100);
+            int liveMaxHealth = hp ? hp.MaxHealth : PlayerPrefs.GetInt(SDGFrontEndPlayerVitals.MaxHealthKey, 100);
+            return new SDGProgressRecordV1
+            {
+                slot = slot,
+                ownerId = SDGSaveProfilesV2.ActiveId,
+                scenePath = scene.path,
+                levelNumber = level,
+                playerName = PlayerPrefs.GetString("SDG_FE_PlayerName", "回收探險者"),
+                avatarKey = PlayerPrefs.GetString("SDG_FE_SelectedAvatar", ""),
+                savedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                totalPlaySeconds = CurrentPlaySeconds,
+                completedMask = instance.completedMask,
+                experience = PlayerPrefs.GetInt("SDG_FE_Experience", 0),
+                experienceMax = Mathf.Max(1, PlayerPrefs.GetInt("SDG_FE_ExperienceMax", 100)),
+                health = liveHealth,
+                maxHealth = liveMaxHealth,
+                position = player.transform.position,
+                rotation = player.transform.rotation,
+                hasPlayerPosition = true,
+                entry = instance.entry,
+                checkpoint = instance.CaptureCheckpoint(scene, player),
+                workshop = EcoAdventureRuntime.Instance.CaptureWorkshopAtBoundary(),
+                doors = CaptureDoors(scene.path),
+                level04World = level == 4 ? CaptureLevel04World(scene.path, player) : null,
+                sceneStateV5 = level <= 3 ? SDGSceneWorldSaveV5.Capture(scene, level, CaptureLevel04Inventory()) : null
+            };
+        }
+
         private static bool SaveCore(int slot, SlotIdentity expected, out string message)
         {
             message = "";
@@ -814,7 +860,7 @@ namespace SDGAdventure.FrontEnd
                 message = "請在已加入 Build Settings 的正式關卡中儲存。";
                 return false;
             }
-            if (TerminalBlocksSave(level) || (level == 3 && C3TreasurePuzzle.C3ExitTrigger.TransitionActive) ||
+            if (TerminalBlocksSave(level) || SDGAdventure.Shared.RollingDoorExit.DepartureInProgress ||
                 !instance.ModuleReady() || instance.binding || !instance.playing.Unchanged() ||
                 (level == 1 && Level01Input.IsBusy) ||
                 (level == 3 && C3TreasurePuzzle.C3PuzzleConsole.BlocksGameplayInputThisFrame))
@@ -830,37 +876,8 @@ namespace SDGAdventure.FrontEnd
             }
             try
             {
-                // Only Level04 has a damage receiver. Other chapters carry the profile summary.
-                var hp = player.GetComponent<Level04PlayerHealth>();
-                if (level == 4 && (!hp || !hp.isActiveAndEnabled))
-                    throw new InvalidOperationException("Level04 health unavailable.");
-                int liveHealth = hp ? hp.CurrentHealth : PlayerPrefs.GetInt(SDGFrontEndPlayerVitals.HealthKey, 100);
-                int liveMaxHealth = hp ? hp.MaxHealth : PlayerPrefs.GetInt(SDGFrontEndPlayerVitals.MaxHealthKey, 100);
-                SDGProgressRecordV1 record = new SDGProgressRecordV1
-                {
-                    slot = slot,
-                    ownerId = SDGSaveProfilesV2.ActiveId,
-                    scenePath = scene.path,
-                    levelNumber = level,
-                    playerName = PlayerPrefs.GetString("SDG_FE_PlayerName", "回收探險者"),
-                    avatarKey = PlayerPrefs.GetString("SDG_FE_SelectedAvatar", ""),
-                    savedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
-                    totalPlaySeconds = CurrentPlaySeconds,
-                    completedMask = instance.completedMask,
-                    experience = PlayerPrefs.GetInt("SDG_FE_Experience", 0),
-                    experienceMax = Mathf.Max(1, PlayerPrefs.GetInt("SDG_FE_ExperienceMax", 100)),
-                    health = liveHealth,
-                    maxHealth = liveMaxHealth,
-                    position = player.transform.position,
-                    rotation = player.transform.rotation,
-                    hasPlayerPosition = true,
-                    entry = instance.entry,
-                    checkpoint = instance.CaptureCheckpoint(scene, player),
-                    workshop = EcoAdventureRuntime.Instance.CaptureWorkshopAtBoundary(),
-                    doors = CaptureDoors(scene.path),
-                    level04World = level == 4 ? CaptureLevel04World(scene.path, player) : null,
-                    sceneStateV5 = level <= 3 ? SDGSceneWorldSaveV5.Capture(scene, level, CaptureLevel04Inventory()) : null
-                };
+                var record = CaptureCurrent(slot, scene, level, player);
+                instance.AttachPassages(record);
                 // R3: Never replace a working save with a JSON snapshot that fails
                 // Unity's own deserializer / world-state validation.
                 string savedPath = SlotPath(slot);
@@ -1124,6 +1141,7 @@ namespace SDGAdventure.FrontEnd
             PlayerPrefs.SetInt("SDG_FE_ExperienceMax", Mathf.Max(1, record.experienceMax));
             PlayerPrefs.SetInt("SDG_FE_PlayerHealth", Mathf.Clamp(record.health, 0, Mathf.Max(1, record.maxHealth)));
             PlayerPrefs.SetInt("SDG_FE_PlayerHealthMax", Mathf.Max(1, record.maxHealth));
+            instance.ReadPassages(record);
             instance.completedMask = record.completedMask & 15;
             // Loading the slot restores its recorded summary, not the later in-memory value.
             instance.playSeconds = Mathf.Max(0, record.totalPlaySeconds);
@@ -1367,16 +1385,8 @@ namespace SDGAdventure.FrontEnd
             Level04PlasmaPickup.RestorePickupFromSave(UnityEngine.SceneManagement.SceneManager.GetActiveScene(),
                 state.worldPlasmaCollected, state.droppedPlasma,
                 state.droppedPlasmaPosition, state.droppedPlasmaRotation);
-            if (state.completedQuestions < house.TotalQuestions) house.NotifyRestored();
-            else
-            {
-                // RestoreItemsFromSave already refreshed the journal. Publishing another
-                // ProgressChanged at 5/5 would report a second completion to the coordinator.
-                var coordinator = ModuleCoordinator.Instance;
-                var adapter = FindSceneComponent<Level04ModuleAdapter>(scenePath);
-                adapter.gameObject.AddComponent<Level04CompletionView>().Show(
-                    () => coordinator.ReturnToSelection(out _), () => coordinator.RestartCurrent(out _), state.feedback);
-            }
+            // Restoring 5/5 unlocks the shutter. It does not constitute another departure.
+            house.NotifyRestored();
         }
 
         private static SDGProgressLevel04InventoryV2 CaptureLevel04Inventory()

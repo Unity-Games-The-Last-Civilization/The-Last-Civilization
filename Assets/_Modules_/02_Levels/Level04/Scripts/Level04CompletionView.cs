@@ -8,7 +8,7 @@ public sealed class Level04CompletionView : MonoBehaviour
     private GameObject overlay;
     public bool Visible => overlay != null && overlay.activeSelf;
 
-    public void Show(Action returnToSelection, Action retry, string feedback)
+    public void Show(Action returnToSelection, Action retry, string feedback, Action resume = null)
     {
         if (overlay != null) return;
         var canvasObject = new GameObject("Level04CompletionCanvas", typeof(RectTransform), typeof(Canvas),
@@ -31,6 +31,12 @@ public sealed class Level04CompletionView : MonoBehaviour
         Place(result.rectTransform, 0f, 55f, 400f, 36f);
         AddButton(panel, "ReturnToSelection", "返回選關", 5f, returnToSelection, true);
         AddButton(panel, "Retry", "重新挑戰", -55f, retry, true);
+        if (resume != null) AddButton(panel, "Continue", "繼續探索", -115f, resume, true);
+    }
+
+    public void Hide()
+    {
+        if (overlay) overlay.SetActive(false);
     }
 
     private static RectTransform CreateRect(string name, Transform parent)

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using SDGAdventure.Shared;
 using SDGAdventure.ModuleSystem;
 using SDGAdventure.SharedPlayer;
 using UnityEngine;
@@ -19,7 +20,8 @@ public sealed class Level02ModuleAdapter : MonoBehaviour, IModuleAdapter
     private PlayerTaskJournal journal;
     private Func<bool> blockWeapons;
     private bool completed;
-    private float startTime, previousTimeScale;
+    private RollingDoorExit exit;
+    private float startTime;
     private int lastPlaced = -1, lastTotal = -1;
     private bool lastPlateComplete;
 
@@ -49,11 +51,11 @@ public sealed class Level02ModuleAdapter : MonoBehaviour, IModuleAdapter
         headlamp.Initialize(player.transform, input);
         gate = gates[0]; plate = plates[0];
         carry = player.gameObject.AddComponent<Level02BoxCarryController>();
-        gate.SetPlayer(motor);
-        gate.PlayerPassedAndGateLocked += Complete;
+        gate.UseSharedExit();
+        exit = RollingDoorExit.BindLevel(player.transform, CanLeave, Complete, "開啟出口鐵捲門，前往第三關");
         blockWeapons = () => carry && carry.HeldBox;
         input.SetGameplayActionBlocker(blockWeapons);
-        menu.SetLevelActions(Restart, Return, () => !completed);
+        menu.SetLevelActions(Restart, Return, () => exit && !exit.TransitionActive);
         startTime = Time.time;
         return true;
     }
@@ -68,52 +70,34 @@ public sealed class Level02ModuleAdapter : MonoBehaviour, IModuleAdapter
         journal.SetTasks(new[] { new PlayerTaskItem("level02_stars", "尋找星星箱", $"將星星箱放上平台：{lastPlaced}/{lastTotal}", plate.IsComplete) });
     }
 
-    private void Complete()
+    private bool CanLeave() => plate && plate.IsComplete && gate;
+
+    private bool Complete()
     {
-        if (completed || !coordinator || !plate || !plate.IsComplete || !gate || !gate.IsLocked) return;
-        if (!coordinator.ReportCompletion(this, new ModuleResult { ModuleId = Id, Completed = true, PuzzleAttempts = plate.PlacedStars, PlaySeconds = Time.time - startTime })) return;
-        ShowCompletion(ContinueToNext);
+        if (!coordinator || !CanLeave()) return false;
+        if (completed) return true;
+        completed = coordinator.ReportCompletion(this, new ModuleResult { ModuleId = ModuleId,
+            Completed = true, PuzzleAttempts = plate.PlacedStars, PlaySeconds = Time.time - startTime });
+        if (completed) gate.RecordDeparture();
+        return completed;
     }
 
-    // Reopen the verified result without publishing a second Completed event.
     internal void RestoreCompletion()
     {
-        if (completed || !coordinator || !plate.IsComplete || !gate.IsLocked)
-            throw new InvalidOperationException("Invalid restored completion.");
-        ShowCompletion(() =>
-        {
-            if (coordinator && !coordinator.TryLaunch(SDGAdventure.C3.C3ModuleAdapter.Id, out string error))
-                Debug.LogWarning("[SDG Next] " + error);
-        });
-    }
-
-    private void ShowCompletion(Action next)
-    {
+        if (!CanLeave() || !gate.IsLocked) throw new InvalidOperationException("Invalid restored completion.");
         completed = true;
-        previousTimeScale = Time.timeScale;
-        Time.timeScale = 0f;
-        input.SetContext(PlayerInputContext.UI);
-        PlayerCursor.LockState = CursorLockMode.None;
-        Cursor.visible = true;
-        gameObject.AddComponent<Level02CompletionView>().Show(Return, Restart);
-        SDGLevel02NextButtonV1.Attach(gameObject.transform, next);
+        exit.RestoreReceipt(SDGAdventure.C3.C3ModuleAdapter.Id);
     }
 
-    private void ContinueToNext()
-    {
-        if (coordinator != null && !coordinator.TryLaunchNext(out string error))
-            Debug.LogWarning("[SDG Next] Level02 to Level03 failed: " + error);
-    }
     private void Restart() { if (coordinator && !coordinator.RestartCurrent(out string error)) Debug.LogError(error); }
     private void Return() { if (coordinator && !coordinator.ReturnToSelection(out string error)) Debug.LogError(error); }
 
     public void Shutdown()
     {
-        if (gate) gate.PlayerPassedAndGateLocked -= Complete;
+        exit = null;
         if (input && blockWeapons != null) input.ClearGameplayActionBlocker(blockWeapons);
         if (headlamp) { Destroy(headlamp); headlamp = null; }
         if (carry) { carry.enabled = false; Destroy(carry); }
-        if (completed) Time.timeScale = previousTimeScale;
         coordinator = null; gate = null; plate = null; carry = null;
     }
     private void OnDestroy() => Shutdown();

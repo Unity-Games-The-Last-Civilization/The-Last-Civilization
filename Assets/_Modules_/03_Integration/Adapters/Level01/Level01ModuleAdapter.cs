@@ -1,4 +1,5 @@
 using System.Linq;
+using SDGAdventure.Shared;
 using System;
 using SDGAdventure.ModuleSystem;
 using SDGAdventure.SharedPlayer;
@@ -16,12 +17,10 @@ public sealed class Level01ModuleAdapter : MonoBehaviour, IModuleAdapter
     private ModuleCoordinator coordinator;
     private PlayerInputService input;
     private Func<bool> blockWeaponInput;
-    private Level01ExitTrigger exit;
-    private Level01CompletionView completionView;
     private DoorInteraction powerDoor;
     private bool completed;
+    private RollingDoorExit exit;
     private float startTime;
-    private float previousTimeScale;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterAssembliesLoaded)]
     private static void Register()
@@ -46,13 +45,13 @@ public sealed class Level01ModuleAdapter : MonoBehaviour, IModuleAdapter
         var scanner = detector.GetComponent<scanball>();
         var door = roots.SelectMany(x => x.GetComponentsInChildren<DoorInteraction>(true)).FirstOrDefault();
         var gates = roots.SelectMany(x => x.GetComponentsInChildren<NewDoor>(true)).ToArray();
-        exit = roots.SelectMany(x => x.GetComponentsInChildren<Level01ExitTrigger>(true)).FirstOrDefault();
         var player = journal.GetComponent<SharedFirstPersonController>();
-        if (scanner == null || door == null || exit == null || player == null) return false;
+        if (scanner == null || door == null || player == null) return false;
         powerDoor = door;
         startTime = Time.time;
         completed = false;
-        exit.Initialize(detector, door, player, Complete);
+        exit = RollingDoorExit.BindLevel(player.transform, CanLeave, Complete, "開啟出口鐵捲門，前往第二關",
+            topInset: DynamicCompass.BelowHud(() => tips ? tips.rectTransform : null));
         Level01Input.Configure(scanner, detector, door, gates);
         input = PlayerInputService.Instance;
         if (input == null) return false;
@@ -65,38 +64,23 @@ public sealed class Level01ModuleAdapter : MonoBehaviour, IModuleAdapter
         return true;
     }
 
-    private void Complete()
+    private bool CanLeave() => detector && powerDoor && detector.TotalCount == 10 &&
+        detector.CollectedCount == 10 && powerDoor.IsOpen && !powerDoor.IsBusy;
+
+    private bool Complete()
     {
-        if (completed || coordinator == null || detector == null || powerDoor == null ||
-            detector.TotalCount != 10 || detector.CollectedCount != 10 || !powerDoor.IsOpen) return;
-        var result = new ModuleResult { ModuleId = ModuleId, Completed = true,
-            CollectedParts = detector.CollectedCount, PlaySeconds = Time.time - startTime };
-        if (!coordinator.ReportCompletion(this, result)) return;
-        ShowCompletion(ContinueToNext);
+        if (!coordinator || !CanLeave()) return false;
+        if (completed) return true;
+        completed = coordinator.ReportCompletion(this, new ModuleResult { ModuleId = ModuleId,
+            Completed = true, CollectedParts = detector.CollectedCount, PlaySeconds = Time.time - startTime });
+        return completed;
     }
 
-    // Reopen the verified result without publishing a second Completed event.
     internal void RestoreCompletion()
     {
-        if (completed || !coordinator || !detector.IsAllTreasuresFound() || !powerDoor.IsOpen)
-            throw new InvalidOperationException("Invalid restored completion.");
-        ShowCompletion(() =>
-        {
-            if (coordinator && !coordinator.TryLaunch(Level02ModuleAdapter.Id, out string error))
-                Debug.LogWarning("[SDG Next] " + error);
-        });
-    }
-
-    private void ShowCompletion(Action next)
-    {
+        if (!CanLeave()) throw new InvalidOperationException("Invalid restored completion.");
         completed = true;
-        previousTimeScale = Time.timeScale;
-        Time.timeScale = 0f;
-        input.SetContext(PlayerInputContext.UI);
-        PlayerCursor.LockState = CursorLockMode.None;
-        Cursor.visible = true;
-        completionView = gameObject.AddComponent<Level01CompletionView>();
-        completionView.Show(ReturnToSelection, Restart, next);
+        exit.RestoreReceipt(Level02ModuleAdapter.Id);
     }
 
     internal void UpdateTasks()
@@ -112,22 +96,15 @@ public sealed class Level01ModuleAdapter : MonoBehaviour, IModuleAdapter
         if (tips != null && PlayerInputService.Instance != null)
         {
             tips.rectTransform.sizeDelta = new Vector2(Mathf.Min(700f, Mathf.Max(0f, Screen.width - 32f)), 50f);
-            tips.text = $"掃描：{Level01Input.Binding("ScanAim")}　互動：{Level01Input.Binding("Interact")}　挖掘：{Level01Input.Binding("Fire")}";
+            tips.text = CanLeave() ? $"對準鐵捲門按 [{Level01Input.Binding("Interact")}] 前往第二關" : $"掃描：{Level01Input.Binding("ScanAim")}　互動：{Level01Input.Binding("Interact")}　挖掘：{Level01Input.Binding("Fire")}";
         }
     }
 
-    private void ContinueToNext()
-    {
-        if (coordinator != null && !coordinator.TryLaunchNext(out string error))
-            Debug.LogWarning("[SDG Next] Level01 to Level02 failed: " + error);
-    }
     private void Restart() { if (coordinator != null && !coordinator.RestartCurrent(out string error)) Debug.LogError(error); }
     private void ReturnToSelection() { if (coordinator != null && !coordinator.ReturnToSelection(out string error)) Debug.LogError(error); }
     public void Shutdown()
     {
-        if (exit != null) exit.Clear();
-        if (completed) Time.timeScale = previousTimeScale;
-        exit = null; powerDoor = null; completionView = null; completed = false;
+        exit = null; powerDoor = null; completed = false;
         if (input != null) input.ClearGameplayActionBlocker(blockWeaponInput);
         input = null; blockWeaponInput = null;
         Level01Input.Clear();

@@ -57,10 +57,28 @@ public sealed class SlidingStarGate : MonoBehaviour
         closeSound = Resources.Load<AudioClip>("FactorySounds/GateClose");
     }
 
+    // Preserve the serialized phases for existing saves. Only the exit retires its leaves.
+    private bool sharedExit;
+    internal void UseSharedExit()
+    {
+        sharedExit = true;
+        leftLeaf.gameObject.SetActive(false);
+        rightLeaf.gameObject.SetActive(false);
+        returnBarrier.enabled = false;
+    }
+
+    internal void RecordDeparture() => state = GateState.Locked;
+
     internal void RestoreCheckpointGeometry()
     {
         if (!enabled || !returnBarrier || !leftLeaf || !rightLeaf)
             throw new System.InvalidOperationException("Star gate unavailable.");
+        if (sharedExit)
+        {
+            if (state != GateState.Closed && state != GateState.Locked) state = GateState.Open;
+            UseSharedExit();
+            return;
+        }
         returnBarrier.enabled = state == GateState.Closing || state == GateState.Locked;
         MoveLeaves();
     }
@@ -69,6 +87,11 @@ public sealed class SlidingStarGate : MonoBehaviour
     {
         if (!enabled || state == GateState.Locked || state == GateState.Closing) return false;
         if (state != GateState.Closed) return true;
+        if (sharedExit)
+        {
+            state = GateState.Open;
+            return true;
+        }
         state = GateState.Opening;
         if (openSound != null) AudioSource.PlayClipAtPoint(openSound, transform.position, 1f);
         ObserveApproach();
@@ -77,7 +100,7 @@ public sealed class SlidingStarGate : MonoBehaviour
 
     private void Update()
     {
-        if (state == GateState.Closed || state == GateState.Locked) return;
+        if (sharedExit || state == GateState.Closed || state == GateState.Locked) return;
 
         ObserveApproach();
         if (state == GateState.Opening)
