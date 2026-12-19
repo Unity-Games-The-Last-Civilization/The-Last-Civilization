@@ -1,6 +1,7 @@
 using System;
 using SDGAdventure.SharedPlayer;
 using UnityEngine;
+using SDGAdventure.SharedAudio;
 
 namespace SDGAdventure.FrontEnd
 {
@@ -101,14 +102,14 @@ namespace SDGAdventure.FrontEnd
             {
                 if (SDGSaveProgressRuntimeV1.TryReadSlot(0, out SDGProgressRecordV1 auto))
                 {
-                    if (GUILayout.Button("自動存檔｜第 " + auto.levelNumber + " 關｜" + Stamp(auto), button))
+                    if (AudioButton("自動存檔｜第 " + auto.levelNumber + " 關｜" + Stamp(auto), button))
                         Load(0);
                 }
             }
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("上一頁", button)) { page = (page + 2) % 3; confirmSlot = -1; }
+            if (AudioButton("上一頁", button)) { page = (page + 2) % 3; confirmSlot = -1; }
             GUILayout.Label("手動存檔  第 " + (page + 1) + "／3 頁", style);
-            if (GUILayout.Button("下一頁", button)) { page = (page + 1) % 3; confirmSlot = -1; }
+            if (AudioButton("下一頁", button)) { page = (page + 1) % 3; confirmSlot = -1; }
             GUILayout.EndHorizontal();
             for (int i = 0; i < 4; i++)
             {
@@ -119,7 +120,7 @@ namespace SDGAdventure.FrontEnd
                     : "手動 " + slot + "｜空白欄位（可另存）";
                 if (saving && confirmSlot == slot && Time.unscaledTime < confirmUntil)
                     caption = "確認覆蓋手動 " + slot + "？再點一次（舊檔會備份）";
-                if (GUILayout.Button(caption, button))
+                if (AudioButton(caption, button))
                 {
                     if (saving) Save(slot, occupied);
                     else if (occupied) Load(slot);
@@ -127,7 +128,7 @@ namespace SDGAdventure.FrontEnd
                 }
             }
             GUILayout.Space(6);
-            if (saving && GUILayout.Button("另存新檔（自動尋找空白手動欄位）", button))
+            if (saving && AudioButton("另存新檔（自動尋找空白手動欄位）", button))
             {
                 int blank = -1;
                 for (int i = 1; i <= 12; i++)
@@ -136,8 +137,14 @@ namespace SDGAdventure.FrontEnd
                 else Save(blank, false);
             }
             if (!string.IsNullOrEmpty(status)) GUILayout.Label(status, style);
-            if (GUILayout.Button("取消／返回", button)) Close();
+            if (AudioButton("取消／返回", button)) Close();
             GUI.DragWindow(new Rect(0, 0, 10000, 28));
+        }
+        private static bool AudioButton(string caption, GUIStyle style)
+        {
+            if (!GUILayout.Button(caption, style)) return false;
+            SharedAudioManager.PlayButton();
+            return true;
         }
         private static string Stamp(SDGProgressRecordV1 record)
         {

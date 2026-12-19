@@ -52,7 +52,7 @@ namespace SDGAdventure.FrontEnd
 
         private void Start()
         {
-            AudioListener.volume = Mathf.Clamp01(PlayerPrefs.GetFloat("SDG_FE_MasterVolume", 1f));
+            SDGAdventure.SharedAudio.SharedAudioSettings.Preview(SDGAdventure.SharedAudio.SharedAudioSettings.Load());
             if (pressAnyKeyGroup != null) pressAnyKeyGroup.alpha = 1f;
             EnsureVersionLabel();
             // R2: the entire START / Press Any Key screen has been retired.
@@ -373,9 +373,8 @@ namespace SDGAdventure.FrontEnd
 
         public void SetMasterVolume(float value)
         {
-            AudioListener.volume = Mathf.Clamp01(value);
-            PlayerPrefs.SetFloat("SDG_FE_MasterVolume", AudioListener.volume);
-            PlayerPrefs.Save();
+            var volumes = SDGAdventure.SharedAudio.SharedAudioSettings.Load();
+            SDGAdventure.SharedAudio.SharedAudioSettings.Save(volumes.With(SDGAdventure.SharedAudio.AudioChannel.Master, value));
         }
 
         public void SetFullscreen(bool enabled) { Screen.fullScreen = enabled; }

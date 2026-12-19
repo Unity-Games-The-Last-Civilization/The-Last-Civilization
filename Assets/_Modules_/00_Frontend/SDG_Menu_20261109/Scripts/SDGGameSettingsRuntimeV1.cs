@@ -5,6 +5,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using TMPro;
+using SDGAdventure.SharedAudio;
 
 namespace SDGAdventure.FrontEnd
 {
@@ -14,6 +15,8 @@ namespace SDGAdventure.FrontEnd
         public float master = 1f;
         public float music = .8f;
         public float effects = 1f;
+        public float ui = 1f;
+        public AudioVolumes Audio => new AudioVolumes(master, music, ui, effects);
         public bool fullscreen = true;
         public int width;
         public int height;
@@ -33,9 +36,9 @@ namespace SDGAdventure.FrontEnd
         static SDGSettingsDataV1 current;
         readonly Dictionary<int, SourceState> sources = new Dictionary<int, SourceState>();
         readonly Dictionary<int, float> legacyMouseBases = new Dictionary<int, float>();
-        float nextAudioScan, nextInputScan, nextOwnerScan;
+        float nextInputScan, nextOwnerScan;
         string activeOwner;
-        sealed class SourceState { public AudioSource source; public float baseline, lastApplied, lastFactor; public bool music; }
+        sealed class SourceState { public AudioSource source; public float baseline, lastApplied, lastFactor; public AudioChannel channel; }
 
         public static bool InvertY { get { return inverted; } }
         public static SDGSettingsDataV1 Current { get { return current ?? Load(); } }
@@ -61,6 +64,7 @@ namespace SDGAdventure.FrontEnd
                 PlayerPrefs.SetInt(P + "Auto_original", PlayerPrefs.GetInt(AutoSaveKey, 1));
             activeOwner = GetOwnerId();
             SyncOwnerAutoSave();
+            SharedAudioSettings.Changed += OnAudioChanged;
             Apply(Load(), false);
             SceneManager.sceneLoaded += OnSceneLoaded;
         }
@@ -68,11 +72,12 @@ namespace SDGAdventure.FrontEnd
         {
             if (instance != this) return;
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            SharedAudioSettings.Changed -= OnAudioChanged;
             instance = null;
         }
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
-            nextAudioScan = 0f;
+            ApplySourceVolumes();
             nextInputScan = 0f;
         }
         void Update()
@@ -94,11 +99,6 @@ namespace SDGAdventure.FrontEnd
                     }
                 }
             }
-            if (Time.unscaledTime >= nextAudioScan)
-            {
-                nextAudioScan = Time.unscaledTime + 1f;
-                ApplySourceVolumes();
-            }
             if (Time.unscaledTime >= nextInputScan)
             {
                 nextInputScan = Time.unscaledTime + 1.75f;
@@ -106,12 +106,17 @@ namespace SDGAdventure.FrontEnd
             }
         }
 
+        // Includes short-lived AudioSource.PlayClipAtPoint sources, which may finish within one second.
+        void LateUpdate() => ApplySourceVolumes();
+
         public static SDGSettingsDataV1 Load()
         {
             SDGSettingsDataV1 s = new SDGSettingsDataV1();
-            s.master = Mathf.Clamp01(PlayerPrefs.GetFloat(P + "Master", PlayerPrefs.GetFloat("SDG_FE_MasterVolume", 1f)));
-            s.music = Mathf.Clamp01(PlayerPrefs.GetFloat(P + "Music", .8f));
-            s.effects = Mathf.Clamp01(PlayerPrefs.GetFloat(P + "Effects", 1f));
+            var audio = SharedAudioSettings.Load();
+            s.master = audio.master;
+            s.music = audio.music;
+            s.effects = audio.effects;
+            s.ui = audio.ui;
             s.fullscreen = PlayerPrefs.GetInt(P + "Fullscreen", Screen.fullScreen ? 1 : 0) != 0;
             s.width = PlayerPrefs.GetInt(P + "Width", 0);
             s.height = PlayerPrefs.GetInt(P + "Height", 0);
@@ -124,9 +129,7 @@ namespace SDGAdventure.FrontEnd
         public static void SaveAndApply(SDGSettingsDataV1 s)
         {
             if (s == null) throw new ArgumentNullException(nameof(s));
-            PlayerPrefs.SetFloat(P + "Master", Mathf.Clamp01(s.master));
-            PlayerPrefs.SetFloat(P + "Music", Mathf.Clamp01(s.music));
-            PlayerPrefs.SetFloat(P + "Effects", Mathf.Clamp01(s.effects));
+            SharedAudioSettings.Save(s.Audio);
             PlayerPrefs.SetInt(P + "Fullscreen", s.fullscreen ? 1 : 0);
             PlayerPrefs.SetInt(P + "Width", Mathf.Max(0, s.width));
             PlayerPrefs.SetInt(P + "Height", Mathf.Max(0, s.height));
@@ -135,8 +138,6 @@ namespace SDGAdventure.FrontEnd
             PlayerPrefs.SetInt(P + "InvertY", s.invertY ? 1 : 0);
             PlayerPrefs.SetInt(P + "Auto_" + GetOwnerId(), s.autoSave ? 1 : 0);
             PlayerPrefs.SetInt(AutoSaveKey, s.autoSave ? 1 : 0);
-            // Keeps the old front-end volume UI consistent if visited again.
-            PlayerPrefs.SetFloat("SDG_FE_MasterVolume", Mathf.Clamp01(s.master));
             PlayerPrefs.Save();
             Apply(s, true);
         }
@@ -155,7 +156,7 @@ namespace SDGAdventure.FrontEnd
         {
             current = s;
             inverted = s.invertY;
-            AudioListener.volume = s.master;
+            SharedAudioSettings.Preview(s.Audio);
             if (QualitySettings.names.Length > 0)
                 QualitySettings.SetQualityLevel(Mathf.Clamp(s.quality, 0, QualitySettings.names.Length - 1), true);
 #if !UNITY_EDITOR
@@ -195,32 +196,58 @@ namespace SDGAdventure.FrontEnd
             PlayerPrefs.Save();
         }
 
-        static bool IsMusic(AudioSource audio)
+        void OnAudioChanged(AudioVolumes volumes)
         {
-            if (audio == null) return false;
+            if (current != null)
+            {
+                current.master = volumes.master;
+                current.music = volumes.music;
+                current.effects = volumes.effects;
+                current.ui = volumes.ui;
+            }
+            ApplySourceVolumes();
+        }
+
+        static AudioChannel GetAudioChannel(AudioSource audio)
+        {
             SDGAudioRoleV1 role = audio.GetComponent<SDGAudioRoleV1>();
-            if (role != null) return role.category == SDGAudioRoleV1.Category.Music;
+            if (role != null)
+            {
+                if (role.category == SDGAudioRoleV1.Category.Music) return AudioChannel.Music;
+                if (role.category == SDGAudioRoleV1.Category.Interface) return AudioChannel.Interface;
+                return AudioChannel.Effects;
+            }
             string group = audio.outputAudioMixerGroup != null ? audio.outputAudioMixerGroup.name : "";
             string name = (audio.gameObject.name + " " + group).ToLowerInvariant();
             return name.Contains("music") || name.Contains("bgm") || name.Contains("soundtrack") ||
-                name.Contains("背景音樂") || name.Contains("配樂");
+                name.Contains("背景音樂") || name.Contains("配樂") ? AudioChannel.Music : AudioChannel.Effects;
         }
         void ApplySourceVolumes()
         {
-            if (current == null) return;
-            AudioSource[] found = FindObjectsOfType<AudioSource>(true);
+            var volumes = SharedAudioSettings.Current;
+            AudioSource[] found = FindObjectsByType<AudioSource>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             foreach (AudioSource audio in found)
             {
-                if (audio == null) continue;
+                if (audio == null || SharedAudioManager.Owns(audio)) continue;
                 int key = audio.GetInstanceID();
                 SourceState track;
+                if (SharedAudioManager.HasSharedRoute(audio) || SharedAudioManager.TryRoute(audio, GetAudioChannel(audio)))
+                {
+                    // Restore the authored gain if the initial fallback had already adjusted this source.
+                    if (sources.TryGetValue(key, out track) && track.source == audio)
+                    {
+                        if (Mathf.Abs(audio.volume - track.lastApplied) <= .003f) audio.volume = track.baseline;
+                        sources.Remove(key);
+                    }
+                    continue;
+                }
                 if (!sources.TryGetValue(key, out track) || track.source != audio)
                 {
                     track = new SourceState { source = audio, baseline = audio.volume, lastApplied = audio.volume,
-                        lastFactor = 1f, music = IsMusic(audio) };
+                        lastFactor = 1f, channel = GetAudioChannel(audio) };
                     sources[key] = track;
                 }
-                float newFactor = track.music ? current.music : current.effects;
+                float newFactor = volumes.Get(track.channel);
                 // Preserve fades or audio adjustments made by gameplay scripts.
                 if (Mathf.Abs(audio.volume - track.lastApplied) > .003f)
                 {

@@ -251,6 +251,7 @@ namespace SDGAdventure.FrontEnd
                     button.name = row.action + index;
                     button.onClick.RemoveAllListeners();
                     button.onClick.AddListener(() => Listen(button, map, row.action, index));
+                    SDGAdventure.SharedAudio.SharedAudioManager.BindButton(button);
                     left += w + 8;
                     keys.Add(button);
                 }

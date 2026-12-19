@@ -1,7 +1,7 @@
 {
     "name": "SDGAdventure.SharedPlayer",
     "rootNamespace": "SDGAdventure.SharedPlayer",
-    "references": ["Unity.InputSystem", "Unity.ugui"],
+    "references": ["Unity.InputSystem", "Unity.ugui", "SDGAdventure.SharedAudio"],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,
