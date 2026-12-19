@@ -65,8 +65,11 @@ namespace SDGAdventure.FrontEnd
             if (runtimeThumbnail != null) Destroy(runtimeThumbnail);
         }
 
+        internal SDGControlsR1 controls;
+
         private void Update()
         {
+            if (controls && controls.OwnsEscape) return;
             // Defense against legacy UI events that accidentally enable the old splash.
             if (startScreen != null && startScreen.activeSelf)
             {

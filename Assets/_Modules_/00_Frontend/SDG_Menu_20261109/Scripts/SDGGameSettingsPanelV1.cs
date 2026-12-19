@@ -23,12 +23,29 @@ namespace SDGAdventure.FrontEnd
         SDGSettingsDataV1 draft;
         readonly List<Vector2Int> resolutions = new List<Vector2Int>();
         int selectedTab, resolutionIndex;
+        internal SDGControlsR1 controls;
+        internal void SyncControls(float sensitivityValue, bool inverted)
+        {
+            draft.sensitivity = sensitivityValue;
+            draft.invertY = inverted;
+            Render();
+        }
+
+        internal void ReturnFromControls(int tab)
+        {
+            if (tab >= 0) SelectTab(tab);
+            tabs[tab >= 0 ? tab : 2].Select();
+        }
         void Awake()
         {
             if (tabs != null) for (int i = 0; i < tabs.Length; i++)
             {
                 int index = i;
-                if (tabs[i] != null) tabs[i].onClick.AddListener(() => SelectTab(index));
+                if (tabs[i] != null) tabs[i].onClick.AddListener(() =>
+                {
+                    if (index == 2 && controls) controls.Open(draft);
+                    else SelectTab(index);
+                });
             }
             if (master != null) master.onValueChanged.AddListener(v => { if (draft != null) { draft.master = v; Render(); } });
             if (music != null) music.onValueChanged.AddListener(v => { if (draft != null) { draft.music = v; Render(); } });

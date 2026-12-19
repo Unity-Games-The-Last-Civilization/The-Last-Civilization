@@ -443,6 +443,13 @@ namespace SDGAdventure.FrontEnd
                 }
                 if (component != null && component.backButton != null)
                     component.backButton.onClick.AddListener(frontEnd.CloseDialogs);
+                // The shipped scene keeps its controller on the dialog, above the visual root.
+                var panel = settingsRect.GetComponentInChildren<SDGGameSettingsPanelV1>(true);
+                if (panel)
+                {
+                    panel.controls = SDGControlsR1.Install(settingsRect, panel, progress.font);
+                    frontEnd.controls = panel.controls;
+                }
                 Transform oldClose = frontEnd.settingsDialog.transform.Find("Close settings");
                 if (oldClose != null) oldClose.gameObject.SetActive(false);
             }
@@ -567,6 +574,8 @@ namespace SDGAdventure.FrontEnd
             Transform root = FindDeep(frontEnd.settingsDialog.transform, "SDG Settings V1 Root");
             if (root != null && !root.gameObject.activeSelf) root.gameObject.SetActive(true);
             RefreshSettingsInfo();
+            var panel = frontEnd.settingsDialog.GetComponentInChildren<SDGGameSettingsPanelV1>(true);
+            if (panel && panel.tabs[2]) panel.tabs[2].Select();
         }
 
         private void OpenNewPlayer()

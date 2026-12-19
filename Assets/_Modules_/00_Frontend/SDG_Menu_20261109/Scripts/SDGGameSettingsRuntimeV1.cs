@@ -140,6 +140,17 @@ namespace SDGAdventure.FrontEnd
             PlayerPrefs.Save();
             Apply(s, true);
         }
+        internal static void ApplyControls(float sensitivity, bool invertY)
+        {
+            if (current == null) current = Load();
+            current.sensitivity = Mathf.Clamp(sensitivity, .1f, 10f);
+            inverted = current.invertY = invertY;
+            PlayerPrefs.SetFloat(P + "Sensitivity", current.sensitivity);
+            PlayerPrefs.SetInt(P + "InvertY", invertY ? 1 : 0);
+            PlayerPrefs.Save();
+            if (instance) instance.ApplyMouseSettings();
+        }
+
         static void Apply(SDGSettingsDataV1 s, bool changeDisplay)
         {
             current = s;

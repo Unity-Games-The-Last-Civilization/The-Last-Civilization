@@ -589,11 +589,11 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         }
 
         // In C3 the existing action-service interactor dispatches quest OR
-        // workshop interaction. Retain raw-F fallback in other scenes or when
+        // workshop interaction. Use the configured interaction in other scenes or when
         // that interactor is disabled; do not poll the same input twice.
         C3PlayerInteractor c3Interactor = activeCamera != null
             ? activeCamera.GetComponentInParent<C3PlayerInteractor>() : null;
-        if (keyboard.fKey.wasPressedThisFrame &&
+        if ((input != null ? input.InteractWasPressed : keyboard.fKey.wasPressedThisFrame) &&
             (c3Interactor == null || !c3Interactor.HandlesInteractionInput))
             InteractWorkshop();
 
