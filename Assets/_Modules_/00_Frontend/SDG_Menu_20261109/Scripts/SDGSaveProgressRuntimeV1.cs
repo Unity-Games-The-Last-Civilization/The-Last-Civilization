@@ -9,9 +9,6 @@ using SDGAdventure.Level04;
 using SDGAdventure.SharedPlayer;
 using UnityEngine;
 using UnityEngine.SceneManagement;
-#if ENABLE_INPUT_SYSTEM
-using UnityEngine.InputSystem;
-#endif
 
 namespace SDGAdventure.FrontEnd
 {
@@ -95,6 +92,17 @@ namespace SDGAdventure.FrontEnd
         public Quaternion droppedPlasmaRotation = Quaternion.identity;
     }
 
+    // Optional on existing v2 saves. Captured before gameplay, separate from the live checkpoint.
+    [Serializable]
+    public sealed class SDGLevelEntryV1
+    {
+        public string scenePath;
+        public SDGProgressLevel04InventoryV2 inventory;
+        public SDGC3ReceiptLedgerR1 ledger;
+        public string[] workshop;
+        public int completedMask, xp, xpMax, health, healthMax;
+    }
+
     [Serializable]
     public sealed class SDGProgressRecordV1
     {
@@ -119,24 +127,30 @@ namespace SDGAdventure.FrontEnd
         public SDGProgressLevel04WorldV1 level04World;
         // All-level v5 world snapshot; old slots remain readable but cannot claim full restore.
         public SDGSceneWorldV5 sceneStateV5;
+        public SDGLevelEntryV1 entry;
+        public string[] workshop;
+        public SDGCheckpointM4 checkpoint;
+        // Optional extension. Other chapters are flat, validated V2 JSON snapshots.
+        public int routeVersion, passageMask;
+        public bool separateLegacyFactory;
+        public string[] otherChapters;
+        [NonSerialized] internal string fileHash;
     }
 
     /// <summary>
-    /// Level and checkpoint persistence. F5 manual save, F9 load selected existing slot.
-    /// One auto slot (0) and three manual slots (1-3). Four-level progress is based
+    /// Level and checkpoint persistence for the frontend and pause menu.
+    /// One auto slot (0) and twelve manual slots (1-12). Four-level progress is based
     /// on actual ModuleCoordinator.Completed events, not on level visits.
-    /// Inventory, per-mission object flags and puzzle states need dedicated adapters;
-    /// they are deliberately NOT guessed or pretended to be fully serialized.
+    /// V5 and the level-specific adapters restore the live controllers before session binding.
     /// </summary>
     [DisallowMultipleComponent]
-    public sealed class SDGSaveProgressRuntimeV1 : MonoBehaviour
+    public sealed partial class SDGSaveProgressRuntimeV1 : MonoBehaviour
     {
         public const string AutoPref = "SDG_SP_AutoEnabled";
         public const string SlotPref = "SDG_SP_SelectedSlot";
         public const string SecondsPref = "SDG_SP_AccumulatedSeconds";
         public const string CompletedPref = "SDG_SP_CompletedLevelMask";
-        private const string FilePrefix = "SDG_Progress_v2_";
-        private const float AutoInterval = 150f;
+        internal static event Action SlotWritten;
         private static SDGSaveProgressRuntimeV1 instance;
         private static SDGProgressRecordV1 pendingRestore;
         private static bool restoreHealthPending;
@@ -144,11 +158,271 @@ namespace SDGAdventure.FrontEnd
         public static bool IsRestoringWorld { get { return restoreHealthPending; } }
         private ModuleCoordinator subscribedCoordinator;
         private float playSeconds;
-        private float nextAutoSave;
         private float nextPrefsSave;
-        private float nextCoordinatorSearch;
         private Coroutine restoreRoutine;
         private int completedMask;
+
+        // SelectedSlot is a legacy picker preference. Session ownership follows a restored
+        // checkpoint or the active player’s auto slot on a fresh launch, never a UI highlight.
+        private SlotIdentity playing;
+        private bool switching, switchFailed;
+        internal static int PlayingSlot => instance && instance.playing != null && instance.playing.Owned
+            ? instance.playing.Slot : -1;
+
+        private bool departing;
+        private SlotIdentity autoSlot;
+        private SDGLevelEntryV1 entry;
+        private SDGLevelEntryV1 bootstrap;
+        private enum Launch { None, NewGame, Selection, Restart }
+        private Launch launch;
+        private string launchPath;
+        private SlotIdentity launchAuto;
+
+        internal static bool StartFresh(string path, bool newGame, SlotIdentity consent, out string error)
+        {
+            error = "自動存檔已變更或無法讀取，請重新選擇。";
+            if (consent == null || consent.Slot != 0 || !consent.Unchanged()) return false;
+            return LaunchScene(path, newGame ? Launch.NewGame : Launch.Selection, consent, out error);
+        }
+
+        internal static bool RestartLevel(out string error)
+        {
+            string path = SceneManager.GetActiveScene().path;
+            error = "缺少可驗證的關卡入場資料，無法安全重新開始。";
+            if (!instance || instance.entry == null || instance.entry.scenePath != path ||
+                instance.playing == null || !instance.playing.Owned ||
+                TerminalBlocksSave(LevelOf(path))) return false;
+            return LaunchScene(path, Launch.Restart, null, out error);
+        }
+
+        private static bool LaunchScene(string path, Launch action, SlotIdentity consent, out string error)
+        {
+            error = "無法啟動關卡，請確認場景及玩家資料。";
+            var coordinator = ModuleCoordinator.Instance;
+            bool restart = action == Launch.Restart;
+            if (!instance || instance.departing || instance.switching || instance.switchFailed ||
+                restoreHealthPending || !coordinator || !EcoAdventureRuntime.Instance ||
+                string.IsNullOrEmpty(path) || !ModuleRegistry.TryGetByScene(path, out var module) ||
+                (restart && coordinator.CurrentModuleId != module.Id) ||
+                !Application.CanStreamedLevelBeLoaded(path)) return false;
+
+            // Bind the player/file observed at the request, but commit only on scene activation.
+            instance.launchAuto = consent;
+            instance.departing = true;
+            instance.launch = action;
+            instance.launchPath = path;
+            try
+            {
+                if (restart ? coordinator.RestartCurrent(out _) : coordinator.TryLaunch(module.Id, out _))
+                    return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError("[SDG Launch] " + ex);
+                if (restart) Time.timeScale = 0f;
+            }
+            instance.departing = false;
+            instance.launch = Launch.None;
+            instance.launchAuto = null;
+            return false;
+        }
+
+        // BeforeSceneLoad services may receive Awake in either order. Snapshot
+        // the pristine bag once, before the first restore or chapter launch.
+        private void Start()
+        {
+            CaptureBootstrap();
+        }
+
+        private void CaptureBootstrap()
+        {
+            if (bootstrap != null || !EcoAdventureRuntime.Instance || playing != null) return;
+            bootstrap = CaptureEntry(string.Empty);
+            var defaults = new SDGSaveOwnerV2();
+            bootstrap.health = defaults.health;
+            bootstrap.healthMax = defaults.healthMax;
+        }
+
+        private void BeginSession(Scene scene)
+        {
+            pendingRestore = null;
+            ResetPassages();
+            playing = autoSlot = launchAuto;
+            if (launch == Launch.NewGame)
+            {
+                playSeconds = 0;
+                completedMask = 0;
+                PlayerPrefs.SetInt(SDGFrontEndSaveBridge.KeyPlayerLevel, 1);
+                var defaults = new SDGSaveOwnerV2();
+                PlayerPrefs.SetInt(SDGFrontEndSaveBridge.KeyXP, defaults.xp);
+                PlayerPrefs.SetInt(SDGFrontEndSaveBridge.KeyXPMax, defaults.xpMax);
+            }
+            // Direct chapter selection has no predecessor. Do not carry another
+            // player's live bag from the last visit to the main menu.
+            EcoAdventureRuntime.Instance.ResetForNewGame();
+            var initial = new SDGSaveOwnerV2();
+            SDGFrontEndPlayerVitals.ReportHealth(initial.health, initial.healthMax);
+            entry = CaptureEntry(scene.path);
+            PersistSummary();
+        }
+
+        private SDGLevelEntryV1 CaptureEntry(string path)
+        {
+            var bag = EcoAdventureRuntime.Instance;
+            return new SDGLevelEntryV1
+            {
+                scenePath = path, inventory = CaptureLevel04Inventory(),
+                ledger = bag.CaptureRecyclingLedgerForSaveR1(), workshop = bag.CaptureWorkshopAtBoundary(),
+                completedMask = completedMask,
+                xp = PlayerPrefs.GetInt(SDGFrontEndSaveBridge.KeyXP, 0),
+                xpMax = PlayerPrefs.GetInt(SDGFrontEndSaveBridge.KeyXPMax, 100),
+                health = PlayerPrefs.GetInt(SDGFrontEndPlayerVitals.HealthKey, 100),
+                healthMax = PlayerPrefs.GetInt(SDGFrontEndPlayerVitals.MaxHealthKey, 100)
+            };
+        }
+
+        private void RestartAtEntry(Scene scene)
+        {
+            pendingRestore = null;
+            var bag = EcoAdventureRuntime.Instance;
+            bag.RestoreLevelBoundary(entry.workshop, entry.ledger);
+            RestoreLevel04Inventory(entry.inventory);
+            completedMask = entry.completedMask | passageMask;
+            PlayerPrefs.SetInt(SDGFrontEndSaveBridge.KeyXP, entry.xp);
+            PlayerPrefs.SetInt(SDGFrontEndSaveBridge.KeyXPMax, entry.xpMax);
+            SDGFrontEndPlayerVitals.ReportHealth(entry.health, entry.healthMax);
+            PersistSummary();
+        }
+
+        // Old v2 records lack an entry snapshot. Chapters 1 and 2 have no shared
+        // inventory grants. C3's quest/workshop items originate there. Only the
+        // plasma pickup is chapter-local in L4. Never discard an unknown C3 item.
+        private SDGLevelEntryV1 ResolveEntry(SDGProgressRecordV1 record)
+        {
+            var saved = record.entry;
+            if (saved != null && !string.IsNullOrEmpty(saved.scenePath))
+            {
+                if (saved.scenePath != record.scenePath || !ValidInventory(saved.inventory) ||
+                    !EcoAdventureRuntime.ValidRecyclingLedgerForSaveR1(saved.ledger) ||
+                    saved.healthMax <= 0 || saved.xpMax <= 0) return null;
+                return saved;
+            }
+            if (bootstrap == null) return null;
+            var legacy = JsonUtility.FromJson<SDGLevelEntryV1>(JsonUtility.ToJson(bootstrap));
+            legacy.scenePath = record.scenePath;
+            legacy.completedMask = record.completedMask & ~(1 << (record.levelNumber - 1));
+            legacy.xp = record.experience;
+            legacy.xpMax = record.experienceMax;
+            if (record.levelNumber == 4)
+            {
+                var inventory = JsonUtility.FromJson<SDGProgressLevel04InventoryV2>(
+                    JsonUtility.ToJson(record.level04World.inventory));
+                inventory.items.RemoveAll(item => item.id == Level04PlasmaPickup.WeaponId);
+                for (int i = 0; i < inventory.quickSlots.Length; i++)
+                    if (inventory.quickSlots[i] == Level04PlasmaPickup.WeaponId) inventory.quickSlots[i] = null;
+                legacy.inventory = inventory;
+            }
+            else if (record.sceneStateV5.inventory.items.Exists(item => !IsChapterThreeItem(item.id)))
+                return null;
+            return legacy;
+        }
+
+        private static bool IsChapterThreeItem(string id) =>
+            id == C3TreasurePuzzle.C3TreasureProgress.FuseId || id == C3TreasurePuzzle.C3TreasureProgress.ChipId ||
+            id == C3TreasurePuzzle.C3TreasureProgress.FilterId || id == EcoAdventureRuntime.WeaponId ||
+            id == EcoAdventureRuntime.MetalId || id == EcoAdventureRuntime.PlasticId || id == EcoAdventureRuntime.CircuitId;
+
+        internal sealed class SlotIdentity
+        {
+            internal readonly int Slot;
+            private readonly string owner;
+            private readonly string fingerprint;
+            internal bool Missing { get; }
+
+            internal SlotIdentity(SDGProgressRecordV1 record)
+            {
+                Slot = record.slot;
+                owner = SDGSaveProfilesV2.ActiveId;
+                fingerprint = record.fileHash;
+            }
+
+            private SlotIdentity(bool missing)
+            {
+                Slot = 0;
+                owner = SDGSaveProfilesV2.ActiveId;
+                Missing = missing;
+            }
+
+            internal static SlotIdentity ObserveAuto()
+            {
+                if (TryReadLoadable(0, out var record, out _)) return new SlotIdentity(record);
+                // An unreadable or corrupt file is never an empty slot.
+                return new SlotIdentity(!File.Exists(SlotPath(0)) && !Directory.Exists(SlotPath(0)));
+            }
+
+            internal bool Owned => owner == SDGSaveProfilesV2.ActiveId;
+            internal bool Matches(SDGProgressRecordV1 record) => Owned && record.slot == Slot &&
+                fingerprint != null && fingerprint == record.fileHash;
+
+            internal bool Unchanged() => Owned && (Missing ?
+                !File.Exists(SlotPath(Slot)) && !Directory.Exists(SlotPath(Slot)) :
+                TryReadSlot(Slot, out var record) && Matches(record));
+
+            internal bool TryResolve(out SDGProgressRecordV1 record)
+            {
+                record = null;
+                return instance && Slot != PlayingSlot && TryReadLoadable(Slot, out record, out _) && Matches(record);
+            }
+        }
+
+        private static string Fingerprint(byte[] bytes)
+        {
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+                return Convert.ToBase64String(hash.ComputeHash(bytes));
+        }
+
+        private static bool Refuse(string reason, string text, out string message)
+        {
+            message = text;
+            Debug.LogWarning("[SDG Pause Save] rejected=" + reason + " slot=" + PlayingSlot +
+                " scale=" + Time.timeScale + " pending=" + restoreHealthPending +
+                " scene=" + SceneManager.GetActiveScene().name);
+            return false;
+        }
+
+        internal static bool SaveForPause(SlotIdentity target, out string message)
+        {
+            if (!instance) return Refuse("service", "儲存服務尚未就緒。", out message);
+            if (instance.departing) return Refuse("departing", "正在離開關卡，請稍候。", out message);
+            if (instance.switching) return Refuse("switching", "正在切換存檔，請稍候。", out message);
+            if (instance.switchFailed) return Refuse("switchFailed", "還原失敗，請返回主選單。", out message);
+            if (restoreHealthPending) return Refuse("restoreHealthPending", "正在還原遊戲進度，請稍候。", out message);
+            if (Time.timeScale != 0f) return Refuse("timeScale", "遊戲尚未暫停，請重新開啟暫停選單。", out message);
+            if (TerminalBlocksSave(LevelOf(SceneManager.GetActiveScene().path)))
+                return Refuse("terminal", "請先離開工廠電網終端，再儲存進度。", out message);
+            if (target != null && !target.TryResolve(out _))
+                return Refuse("target", "目標存檔已變更，請重新選擇。", out message);
+            var source = instance.playing;
+            if (source == null || !source.Owned)
+                return Refuse("owner", "無法確認目前玩家的存檔歸屬。", out message);
+            if (!source.Unchanged())
+                return Refuse("source", "目前存檔已變更或無法讀取，未覆寫任何存檔。", out message);
+            if (!SaveCore(source.Slot, source, out message))
+                return Refuse("write", "儲存失敗，請確認遊戲狀態和可用空間後再試。", out message);
+            if (target == null)
+            {
+                instance.departing = true;
+                return true;
+            }
+            if (!target.TryResolve(out var record))
+                return Refuse("target-after-write", "已儲存，但目標已變更，請重新選擇。", out message);
+            return StartLoad(record, true, out message);
+        }
+
+        internal static void CancelDeparture()
+        {
+            if (instance) instance.departing = false;
+        }
 
         public static bool AutoSaveEnabled
         {
@@ -182,6 +456,7 @@ namespace SDGAdventure.FrontEnd
         private static void ResetStatics()
         {
             instance = null;
+            SlotWritten = null;
             pendingRestore = null;
             restoreHealthPending = false;
         }
@@ -205,7 +480,6 @@ namespace SDGAdventure.FrontEnd
             SDGSaveProfilesV2.Ensure();
             playSeconds = Mathf.Max(0, SDGSaveProfilesV2.Active.totalPlaySeconds);
             completedMask = SDGSaveProfilesV2.Active.completedMask & 15;
-            nextAutoSave = Time.unscaledTime + 15f;
             nextPrefsSave = Time.unscaledTime + 10f;
             SceneManager.sceneLoaded += SceneLoaded;
         }
@@ -213,6 +487,7 @@ namespace SDGAdventure.FrontEnd
         private void OnDestroy()
         {
             if (instance != this) return;
+            ClearCheckpoints();
             SceneManager.sceneLoaded -= SceneLoaded;
             if (subscribedCoordinator != null)
                 subscribedCoordinator.Completed -= OnModuleCompleted;
@@ -224,25 +499,10 @@ namespace SDGAdventure.FrontEnd
             Scene scene = SceneManager.GetActiveScene();
             int level = LevelOf(scene.path);
             bool inLevel = level != 0;
-            bool allowSaveInput = inLevel && !TerminalBlocksSave(level);
-            if (Time.unscaledTime >= nextCoordinatorSearch)
-            {
-                nextCoordinatorSearch = Time.unscaledTime + 1f;
-                ConnectCompletionEvent();
-            }
+            if (departing || switching || switchFailed || restoreHealthPending) return;
             if (inLevel && Time.timeScale > 0f)
                 playSeconds += Time.unscaledDeltaTime;
 
-            // Never auto-overwrite manual slot 1 just because F5 was pressed.
-            if (allowSaveInput && !SDGSaveSlotsOverlayV5.IsOpen && ManualSavePressed())
-                SDGSaveSlotsOverlayV5.OpenSave();
-            if (allowSaveInput && !SDGSaveSlotsOverlayV5.IsOpen && ManualLoadPressed())
-                SDGSaveSlotsOverlayV5.OpenLoad();
-            if (allowSaveInput && !SDGSaveSlotsOverlayV5.IsOpen && AutoSaveEnabled && Time.timeScale > 0f && Time.unscaledTime >= nextAutoSave)
-            {
-                nextAutoSave = Time.unscaledTime + AutoInterval;
-                if (TrySave(0, out string message)) Debug.Log("[SDG Progress] " + message);
-            }
             if (Time.unscaledTime >= nextPrefsSave)
             {
                 nextPrefsSave = Time.unscaledTime + 10f;
@@ -253,28 +513,6 @@ namespace SDGAdventure.FrontEnd
         // The terminal owns this state through camera return and releases it on disable or unload.
         private static bool TerminalBlocksSave(int level) =>
             level == 3 && C3TreasurePuzzle.C3GridTerminal.IsViewing;
-
-        private static bool ManualSavePressed()
-        {
-#if ENABLE_INPUT_SYSTEM
-            if (Keyboard.current != null && Keyboard.current.f5Key.wasPressedThisFrame) return true;
-#endif
-#if ENABLE_LEGACY_INPUT_MANAGER
-            if (Input.GetKeyDown(KeyCode.F5)) return true;
-#endif
-            return false;
-        }
-
-        private static bool ManualLoadPressed()
-        {
-#if ENABLE_INPUT_SYSTEM
-            if (Keyboard.current != null && Keyboard.current.f9Key.wasPressedThisFrame) return true;
-#endif
-#if ENABLE_LEGACY_INPUT_MANAGER
-            if (Input.GetKeyDown(KeyCode.F9)) return true;
-#endif
-            return false;
-        }
 
         private void ConnectCompletionEvent()
         {
@@ -287,167 +525,334 @@ namespace SDGAdventure.FrontEnd
                 subscribedCoordinator.Completed += OnModuleCompleted;
         }
 
+        // Scene-local subscriptions. Queue reasons, never snapshots: the next safe frame
+        // captures the current world once, including every change from this frame.
+        [Flags]
+        private enum Checkpoint { None = 0, Entry = 1, Objective = 2, Puzzle = 4, Power = 8, Complete = 16 }
+        private Checkpoint seen, pending;
+        private Scene sessionScene;
+        private int sessionLevel;
+        private PlayerTaskJournal journal;
+        private TreasureDetector detector;
+        private DoorInteraction door;
+        private StarGoalPlate plate;
+        private C3TreasurePuzzle.C3TreasureProgress parts;
+        private C3TreasurePuzzle.C3PuzzleState puzzle;
+        private C3TreasurePuzzle.C3DeviceState factory;
+        private BossHealth boss;
+        private bool binding;
+        private int sceneFrame;
+
+        private void ClearCheckpoints()
+        {
+            if (journal) journal.Changed -= ProgressChanged;
+            journal = null;
+            detector = null;
+            door = null;
+            plate = null;
+            parts = null;
+            puzzle = null;
+            factory = null;
+            boss = null;
+            binding = false;
+            sessionScene = default;
+            sessionLevel = 0;
+            seen = pending = Checkpoint.None;
+        }
+
+        private void ObserveScene(Scene scene, bool saveEntry)
+        {
+            sessionScene = scene;
+            sessionLevel = LevelOf(scene.path);
+            sceneFrame = Time.frameCount;
+            binding = true;
+            if (saveEntry) Queue(Checkpoint.Entry);
+        }
+
+        private bool ModuleReady() => sessionLevel != 0 && sessionScene == SceneManager.GetActiveScene() &&
+            sessionScene.isLoaded && playing != null && playing.Owned && EcoAdventureRuntime.Instance &&
+            subscribedCoordinator && LevelFromModule(subscribedCoordinator.CurrentModuleId) == sessionLevel &&
+            ModuleRegistry.TryGetByScene(sessionScene.path, out var module) &&
+            module.Id == subscribedCoordinator.CurrentModuleId;
+
+        private bool BindProgress(bool restored = false)
+        {
+            // Start, the module adapter, and the first task population must all have run.
+            if ((!restored && Time.frameCount <= sceneFrame) || !ModuleReady()) return false;
+            var player = FindLocalPlayer(sessionScene.path);
+            if (!player || !player.gameObject.activeInHierarchy) return false;
+            var tasks = player.GetComponent<PlayerTaskJournal>();
+            if (!tasks || tasks.TotalCount == 0) return false;
+            string path = sessionScene.path;
+            switch (sessionLevel)
+            {
+                case 1:
+                    detector = FindSceneComponent<TreasureDetector>(path);
+                    door = FindSceneComponent<DoorInteraction>(path);
+                    if (!detector || detector.TotalCount == 0 || !door) return false;
+                    break;
+                case 2:
+                    plate = FindSceneComponent<StarGoalPlate>(path);
+                    if (!plate || plate.TotalStars == 0) return false;
+                    break;
+                case 3:
+                    parts = FindSceneComponent<C3TreasurePuzzle.C3TreasureProgress>(path);
+                    puzzle = FindSceneComponent<C3TreasurePuzzle.C3PuzzleState>(path);
+                    factory = FindSceneComponent<C3TreasurePuzzle.C3DeviceState>(path);
+                    if (!parts || !puzzle || !factory || !FindSceneComponent<C3TreasurePuzzle.C3RecyclingLine>(path))
+                        return false;
+                    break;
+                case 4:
+                    boss = FindSceneComponent<BossHealth>(path);
+                    var recycler = Level04RecycleController.Instance;
+                    if (!boss || !recycler || recycler.gameObject.scene != sessionScene ||
+                        !FindSceneComponent<RecycleHouse>(path)) return false;
+                    break;
+            }
+            // Read the authoritative controllers, not cached task titles or restore notifications.
+            journal = tasks;
+            seen |= Objectives();
+            journal.Changed += ProgressChanged;
+            binding = false;
+            return true;
+        }
+
+        private Checkpoint Objectives()
+        {
+            Checkpoint current = Checkpoint.None;
+            if ((detector && detector.TotalCount == 10 && detector.IsAllTreasuresFound()) ||
+                (plate && plate.IsComplete) || (parts && parts.AllPartsCollected) || (boss && boss.IsDead))
+                current |= Checkpoint.Objective;
+            if (puzzle && puzzle.PuzzleSolved) current |= Checkpoint.Puzzle;
+            if (factory && factory.CanLeave) current |= Checkpoint.Power;
+            return current;
+        }
+
+        private void ProgressChanged()
+        {
+            if (journal && journal.gameObject.scene == sessionScene) Queue(Objectives());
+        }
+
+        private void Queue(Checkpoint reason)
+        {
+            var added = reason & ~seen;
+            seen |= reason;
+            if (AutoSaveEnabled && !restoreHealthPending && !switching && !switchFailed && !departing)
+                pending |= added;
+        }
+
+        private void FlushCheckpoint()
+        {
+            if (departing || switching || switchFailed || restoreHealthPending) return;
+            if (binding && !BindProgress()) return;
+            if (pending == Checkpoint.None) return;
+            if (!AutoSaveEnabled || !ModuleReady() || !journal)
+            {
+                pending = Checkpoint.None;
+                return;
+            }
+            // A completion screen pauses the game in the same callback as ReportCompletion.
+            if (SDGAdventure.Shared.RollingDoorExit.DepartureInProgress ||
+                (Time.timeScale <= 0 && (pending & Checkpoint.Complete) == 0) ||
+                SDGPauseMenuR1.PauseVisible || SDGLoadGameR1.SwitchOpen || SDGSaveSlotsOverlayV5.IsOpen ||
+                TerminalBlocksSave(sessionLevel) || (detector && detector.IsAnimating) || (door && door.IsBusy) ||
+                (sessionLevel == 1 && Level01Input.IsBusy) ||
+                (sessionLevel == 3 && (C3TreasurePuzzle.C3PuzzleConsole.BlocksGameplayInputThisFrame ||
+                    (factory.CanLeave && !EcoAdventureRuntime.Instance.factoryPowered)))) return;
+
+            var reasons = pending;
+            pending = Checkpoint.None;
+            if (TrySave(0, out string message))
+                Debug.Log("[SDG Checkpoint] saved " + reasons + " level=" + sessionLevel);
+            else Debug.LogWarning("[SDG Checkpoint] skipped " + reasons + " " + message);
+        }
+
         private void OnModuleCompleted(ModuleResult result)
         {
-            if (!result.Completed) return;
-            int number = LevelFromModule(result.ModuleId);
-            if (number == 0) number = LevelOf(SceneManager.GetActiveScene().path);
-            if (number == 0) return;
-            completedMask |= 1 << (number - 1);
+            if (!result.Completed || departing || switching || switchFailed || restoreHealthPending ||
+                !ModuleReady() || result.ModuleId != subscribedCoordinator.CurrentModuleId ||
+                (seen & Checkpoint.Complete) != 0) return;
+            completedMask |= 1 << (sessionLevel - 1);
             PersistSummary();
-            if (AutoSaveEnabled && !TerminalBlocksSave(LevelOf(SceneManager.GetActiveScene().path))) TrySave(0, out _);
-            Debug.Log("[SDG Progress] Level0" + number + " completed; " + (CompletedCount * 25) + "% overall.");
+            // These exits immediately load the next module. Persist the receipt and let the next entry save.
+            if (sessionLevel >= 1 && sessionLevel <= 3)
+            {
+                seen |= Checkpoint.Complete;
+                pending = Checkpoint.None;
+            }
+            else Queue(Checkpoint.Complete);
         }
 
         private void SceneLoaded(Scene scene, LoadSceneMode mode)
         {
             if (mode != LoadSceneMode.Single) return;
+            CaptureBootstrap();
+            departing = false;
+            ConnectCompletionEvent();
+            int level = LevelOf(scene.path);
+            bool transfer = sessionLevel > 0 && level == sessionLevel + 1 &&
+                (seen & Checkpoint.Complete) != 0;
+            ClearCheckpoints();
+            if (scene.path == OfficialFrontEndSession.ScenePath) switchFailed = false;
+            if (restoreHealthPending) SuspendGameplay();
             // Register authored pickups before gameplay can destroy/consume them.
             SDGSceneWorldSaveV5.NoteSceneLoaded(scene);
-            nextAutoSave = Time.unscaledTime + 15f;
-            if (restoreRoutine != null) StopCoroutine(restoreRoutine);
+            if (restoreRoutine != null)
+            {
+                StopCoroutine(restoreRoutine);
+                restoreRoutine = null;
+                if (restoreHealthPending && pendingRestore == null)
+                {
+                    FailSwitch();
+                    return;
+                }
+            }
+            if (arrival != null)
+            {
+                StartArrival(scene);
+                return;
+            }
+            if (launch != Launch.None && launchPath == scene.path &&
+                (launch == Launch.Restart || (launchAuto != null && launchAuto.Owned)))
+            {
+                if (launch == Launch.Restart) RestartAtEntry(scene);
+                else BeginSession(scene);
+                ObserveScene(scene, launch != Launch.Restart);
+            }
+            else if (pendingRestore == null && playing != null && playing.Owned && launch == Launch.None &&
+                     (transfer || (entry != null && entry.scenePath == scene.path)))
+            {
+                // Completion-screen restart calls the coordinator directly.
+                if (transfer) entry = CaptureEntry(scene.path);
+                else RestartAtEntry(scene);
+                ObserveScene(scene, transfer);
+            }
+            else if (pendingRestore == null)
+            {
+                ResetPassages();
+                playing = autoSlot = null;
+                entry = null;
+            }
+            launch = Launch.None;
+            launchAuto = null;
+            launchPath = null;
+            if (level == 4 && pendingRestore == null && playing != null)
+                Level04PlasmaPickup.RestorePickupFromSave(scene, false, false, Vector3.zero, Quaternion.identity);
             if (pendingRestore != null)
             {
                 var snapshot = pendingRestore;
                 pendingRestore = null;
                 if (snapshot.scenePath == scene.path)
-                    restoreRoutine = StartCoroutine(RestoreAfterSpawn(scene.path, snapshot));
-                else
                 {
-                    restoreHealthPending = false;
-                    Time.timeScale = 1f;
-                    Debug.LogError("[SDG FullScene R4] RESTORE ABORTED: loaded different scene");
+                    // Material caches read the persistent owner during Start, before the restore coroutine resumes.
+                    if (level == 3 && EcoAdventureRuntime.Instance)
+                        EcoAdventureRuntime.Instance.RestoreLevelBoundary(snapshot.workshop, new SDGC3ReceiptLedgerR1());
+                    restoreRoutine = StartCoroutine(RestoreAfterSpawn(scene, snapshot));
                 }
+                else FailSwitch();
             }
         }
 
-        private IEnumerator RestoreAfterSpawn(string scenePath, SDGProgressRecordV1 record)
+        private void LateUpdate()
         {
-            for (int i = 0; i < 180; i++)
-            {
-                Component player = FindLocalPlayer(scenePath);
-                if (player != null)
-                {
-                    yield return null; // Scene Awake/Start and spawn-point initialization must finish.
-                    if (!TryTeleport(player, record.position, record.rotation))
-                        Debug.LogWarning("[SDG Progress] Could not restore player transform.");
-                    if (!TryRestorePlayerHealth(player, record.health))
-                    {
-                        // Levels without an actual HP component have only a UI health mirror.
-                        SDGFrontEndPlayerVitals.ReportHealth(record.health, record.maxHealth);
-                        Debug.LogWarning("[SDG Progress R2] No restorable HP component on the player in Level0"
-                            + record.levelNumber + "; showing saved HP in UI only.");
-                    }
-                    RestoreDoors(record, scenePath);
-                    if (record.levelNumber <= 3)
-                    {
-                        try
-                        {
-                            if (!SDGSceneWorldSaveV5.Valid(record.sceneStateV5, record.levelNumber))
-                                throw new InvalidDataException("舊存檔沒有本關完整世界快照。");
-                            RestoreLevel04Inventory(record.sceneStateV5.inventory);
-                            SDGSceneWorldSaveV5.Restore(SceneManager.GetActiveScene(), record.sceneStateV5);
-                        }
-                        catch (Exception ex)
-                        {
-                            restoreHealthPending = false;
-                            Time.timeScale = 0f;
-                            Debug.LogError("[SDG Save V5] WORLD RESTORE FAILED; gameplay remains paused: " + ex);
-                            restoreRoutine = null;
-                            yield break;
-                        }
-                    }
-                    if (record.levelNumber == 4 && record.level04World != null)
-                    {
-                        // ModuleCoordinator/Level04ModuleAdapter configure the recycle
-                        // system after scene load. Never restore Boss during its Start().
-                        bool worldReady = false;
-                        for (int wait = 0; wait < 300; wait++)
-                        {
-                            var controller = Level04RecycleController.Instance;
-                            if (controller != null && controller.gameObject.scene.path == scenePath &&
-                                FindSceneComponent<BossHealth>(scenePath) != null &&
-                                FindSceneComponent<RecycleHouse>(scenePath) != null)
-                            { worldReady = true; break; }
-                            yield return null;
-                        }
-                        if (!worldReady)
-                        {
-                            restoreHealthPending = false;
-                            Time.timeScale = 0f;
-                            Debug.LogError("[SDG Progress R3] WORLD RESTORE FAILED: Level04 module not initialized; saved slot remains unchanged.");
-                            restoreRoutine = null;
-                            yield break;
-                        }
-                        try
-                        {
-                            RestoreLevel04Inventory(record.level04World.inventory);
-                            RestoreLevel04World(scenePath, record.level04World);
-                            RestoreLevel04View(player, record.level04World, record.rotation);
-                        }
-                        catch (Exception error)
-                        {
-                            restoreHealthPending = false;
-                            Time.timeScale = 0f; // Stay paused on failed reconstruction; do not resume a corrupted encounter.
-                            Debug.LogError("[SDG FullScene R4] WORLD RESTORE FAILED; gameplay left paused: " + error);
-                            restoreRoutine = null;
-                            yield break;
-                        }
-                        Debug.Log("[SDG Progress R3] WORLD RESTORED slot=" + record.slot
-                            + " BossDead=" + record.level04World.bossDead
-                            + " BossHP=" + record.level04World.bossHealth
-                            + " Recycle=" + record.level04World.completedQuestions + "/5"
-                            + " Mask=" + record.level04World.successfullyRecycledMask);
-                    }
-                    else if (record.levelNumber == 4)
-                    {
-                        Debug.LogWarning("[SDG Progress R3] LEGACY LEVEL04 SLOT: saved HP and position restored, but this old slot has NO Boss/recycle world state. Re-save with R3 to include it.");
-                    }
-                    restoreHealthPending = false;
-                    // Completed or failed level may show a paused UI instead of gameplay.
-                    bool needsPausedState = record.levelNumber == 4 &&
-                        (record.health <= 0 || (record.level04World != null && record.level04World.completedQuestions >= 5));
-                    Time.timeScale = needsPausedState ? 0f : 1f;
-                    var service = PlayerInputService.Instance;
-                    if (!needsPausedState)
-                    {
-                        if (service != null) service.SetContext(PlayerInputContext.Gameplay);
-                        PlayerCursor.LockState = CursorLockMode.Locked;
-                        Cursor.visible = false;
-                    }
-                    Debug.Log("[SDG FullScene R4] RESTORED slot=" + record.slot
-                        + " level=" + record.levelNumber + " HP=" + record.health + "/" + record.maxHealth
-                        + " position=" + record.position + " scene=" + record.scenePath);
-                    restoreRoutine = null;
-                    yield break;
-                }
-                yield return null;
-            }
-            restoreHealthPending = false;
-            Time.timeScale = 0f; // Refuse to resume a scene with no controlled player.
-            Debug.LogWarning("[SDG Progress] Loaded level but player controller was not found. " +
-                             "Inventory/mission flags are not supported by this patch.");
+            FlushCheckpoint();
+            if (!restoreHealthPending && !switchFailed) return;
+            Time.timeScale = 0f;
+            var service = PlayerInputService.Instance;
+            if (service && service.Context == PlayerInputContext.Gameplay)
+                service.SetContext(switchFailed ? PlayerInputContext.UI : PlayerInputContext.Inactive);
+        }
+
+        private void FailSwitch()
+        {
+            playing = autoSlot = null;
+            entry = null;
+            ClearCheckpoints();
+            switching = restoreHealthPending = false;
+            switchFailed = true;
+            Time.timeScale = 0f;
             restoreRoutine = null;
+            SDGPauseMenuR1.ShowSwitchFailure();
         }
 
         // Called only from main menu, before switching save-owner identity.
         public static bool SwitchOwner(string ownerId)
         {
-            if (instance == null) return false;
+            if (!instance || instance.departing || instance.switching || restoreHealthPending ||
+                SceneManager.GetActiveScene().path != OfficialFrontEndSession.ScenePath) return false;
+            instance.ClearCheckpoints();
             instance.PersistSummary();
             if (!SDGSaveProfilesV2.SetActive(ownerId)) return false;
+            // A launch may occur before the settings service's next owner scan.
+            AutoSaveEnabled = SDGGameSettingsRuntimeV1.Load().autoSave;
             instance.playSeconds = Mathf.Max(0, SDGSaveProfilesV2.Active.totalPlaySeconds);
             instance.completedMask = SDGSaveProfilesV2.Active.completedMask & 15;
+            instance.playing = instance.autoSlot = null;
+            instance.entry = null;
             SelectedSlot = 1;
             return true;
         }
 
         public static bool TrySave(int slot, out string message)
         {
+            if (slot == 0 && (!instance || !instance.ModuleReady() || instance.binding ||
+                instance.autoSlot == null || (instance.playing != instance.autoSlot && !instance.playing.Unchanged())))
+            {
+                message = "無法確認目前遊玩存檔或關卡狀態。";
+                return false;
+            }
+            var expected = !instance ? null : slot == 0 ? instance.autoSlot :
+                PlayingSlot == slot ? instance.playing : null;
+            if (expected != null && !expected.Unchanged())
+            {
+                message = "存檔在遊玩期間已變更，暫停寫入。";
+                Debug.LogWarning("[SDG Progress] External change, skipped slot=" + slot);
+                return false;
+            }
+            return SaveCore(slot, expected, out message);
+        }
+
+        private static SDGProgressRecordV1 CaptureCurrent(int slot, Scene scene, int level, Component player)
+        {
+            // Only Level04 has a damage receiver. Other chapters carry the profile summary.
+            var hp = player.GetComponent<Level04PlayerHealth>();
+            if (level == 4 && (!hp || !hp.isActiveAndEnabled))
+                throw new InvalidOperationException("Level04 health unavailable.");
+            int liveHealth = hp ? hp.CurrentHealth : PlayerPrefs.GetInt(SDGFrontEndPlayerVitals.HealthKey, 100);
+            int liveMaxHealth = hp ? hp.MaxHealth : PlayerPrefs.GetInt(SDGFrontEndPlayerVitals.MaxHealthKey, 100);
+            return new SDGProgressRecordV1
+            {
+                slot = slot,
+                ownerId = SDGSaveProfilesV2.ActiveId,
+                scenePath = scene.path,
+                levelNumber = level,
+                playerName = PlayerPrefs.GetString("SDG_FE_PlayerName", "回收探險者"),
+                avatarKey = PlayerPrefs.GetString("SDG_FE_SelectedAvatar", ""),
+                savedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                totalPlaySeconds = CurrentPlaySeconds,
+                completedMask = instance.completedMask,
+                experience = PlayerPrefs.GetInt("SDG_FE_Experience", 0),
+                experienceMax = Mathf.Max(1, PlayerPrefs.GetInt("SDG_FE_ExperienceMax", 100)),
+                health = liveHealth,
+                maxHealth = liveMaxHealth,
+                position = player.transform.position,
+                rotation = player.transform.rotation,
+                hasPlayerPosition = true,
+                entry = instance.entry,
+                checkpoint = instance.CaptureCheckpoint(scene, player),
+                workshop = EcoAdventureRuntime.Instance.CaptureWorkshopAtBoundary(),
+                doors = CaptureDoors(scene.path),
+                level04World = level == 4 ? CaptureLevel04World(scene.path, player) : null,
+                sceneStateV5 = level <= 3 ? SDGSceneWorldSaveV5.Capture(scene, level, CaptureLevel04Inventory()) : null
+            };
+        }
+
+        private static bool SaveCore(int slot, SlotIdentity expected, out string message)
+        {
             message = "";
             if (slot < 0 || slot > 12) { message = "不支援的存檔欄位"; return false; }
             if (instance == null) { message = "存檔服務尚未啟動"; return false; }
-            if (restoreHealthPending) { message = "正在還原存檔，禁止覆寫欄位。"; return false; }
+            if (restoreHealthPending || instance.departing || instance.switchFailed || instance.switching) { message = "正在還原存檔，禁止覆寫欄位。"; return false; }
             Scene scene = SceneManager.GetActiveScene();
             int level = LevelOf(scene.path);
             if (level == 0 || !Application.CanStreamedLevelBeLoaded(scene.path))
@@ -455,40 +860,24 @@ namespace SDGAdventure.FrontEnd
                 message = "請在已加入 Build Settings 的正式關卡中儲存。";
                 return false;
             }
+            if (TerminalBlocksSave(level) || SDGAdventure.Shared.RollingDoorExit.DepartureInProgress ||
+                !instance.ModuleReady() || instance.binding || !instance.playing.Unchanged() ||
+                (level == 1 && Level01Input.IsBusy) ||
+                (level == 3 && C3TreasurePuzzle.C3PuzzleConsole.BlocksGameplayInputThisFrame))
+            {
+                message = "關卡尚未就緒，請稍後再試。";
+                return false;
+            }
             Component player = FindLocalPlayer(scene.path);
-            if (player == null)
+            if (!Ready(scene, level, player))
             {
                 message = "找不到本關玩家控制器，拒絕建立無法恢復位置的存檔。";
                 return false;
             }
             try
             {
-                int liveHealth = Mathf.Clamp(PlayerPrefs.GetInt(SDGFrontEndPlayerVitals.HealthKey, 100), 0,
-                    Mathf.Max(1, PlayerPrefs.GetInt(SDGFrontEndPlayerVitals.MaxHealthKey, 100)));
-                int liveMaxHealth = Mathf.Max(1, PlayerPrefs.GetInt(SDGFrontEndPlayerVitals.MaxHealthKey, 100));
-                TryCapturePlayerHealth(player, ref liveHealth, ref liveMaxHealth);
-                SDGProgressRecordV1 record = new SDGProgressRecordV1
-                {
-                    slot = slot,
-                    ownerId = SDGSaveProfilesV2.ActiveId,
-                    scenePath = scene.path,
-                    levelNumber = level,
-                    playerName = PlayerPrefs.GetString("SDG_FE_PlayerName", "回收探險者"),
-                    avatarKey = PlayerPrefs.GetString("SDG_FE_SelectedAvatar", ""),
-                    savedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
-                    totalPlaySeconds = CurrentPlaySeconds,
-                    completedMask = instance.completedMask,
-                    experience = PlayerPrefs.GetInt("SDG_FE_Experience", 0),
-                    experienceMax = Mathf.Max(1, PlayerPrefs.GetInt("SDG_FE_ExperienceMax", 100)),
-                    health = liveHealth,
-                    maxHealth = liveMaxHealth,
-                    position = player.transform.position,
-                    rotation = player.transform.rotation,
-                    hasPlayerPosition = true,
-                    doors = CaptureDoors(scene.path),
-                    level04World = level == 4 ? CaptureLevel04World(scene.path, player) : null,
-                    sceneStateV5 = level <= 3 ? SDGSceneWorldSaveV5.Capture(scene, level, CaptureLevel04Inventory()) : null
-                };
+                var record = CaptureCurrent(slot, scene, level, player);
+                instance.AttachPassages(record);
                 // R3: Never replace a working save with a JSON snapshot that fails
                 // Unity's own deserializer / world-state validation.
                 string savedPath = SlotPath(slot);
@@ -497,13 +886,22 @@ namespace SDGAdventure.FrontEnd
                 Directory.CreateDirectory(Path.GetDirectoryName(savedPath));
                 try
                 {
-                    File.WriteAllText(stagedPath, serialized, new System.Text.UTF8Encoding(false));
+                    byte[] bytes = System.Text.Encoding.UTF8.GetBytes(serialized);
+                    File.WriteAllBytes(stagedPath, bytes);
                     string readbackIssue;
                     if (!ValidateStagedSaveR3(stagedPath, slot, record, out readbackIssue))
                         throw new InvalidDataException("R3 暫存驗證失敗（未覆寫舊存檔）：" + readbackIssue);
-                    // Original WriteAtomic preserves a .bak of the previous slot.
-                    // It is only called once staging has passed the same integrity checks.
-                    WriteAtomic(savedPath, serialized);
+                    if (expected != null && ((slot == 0 ? instance.autoSlot : instance.playing) != expected ||
+                        !expected.Unchanged() || (slot == 0 && instance.playing != expected && !instance.playing.Unchanged())))
+                    {
+                        message = "目前存檔已變更，無法覆寫。";
+                        return false;
+                    }
+                    var committed = CommitStaged(stagedPath, savedPath, record, expected, Fingerprint(bytes));
+                    var updated = new SlotIdentity(committed);
+                    if (slot == 0) instance.autoSlot = updated;
+                    if (PlayingSlot == slot || (slot > 0 && instance.playing == null))
+                        instance.playing = updated;
                 }
                 finally
                 {
@@ -519,6 +917,8 @@ namespace SDGAdventure.FrontEnd
                 SDGFrontEndPlayerVitals.ReportHealth(record.health, record.maxHealth);
                 instance.PersistSummary();
                 UpdateFrontEndBridge(record);
+                try { SlotWritten?.Invoke(); }
+                catch (Exception error) { Debug.LogException(error); }
                 message = (slot == 0 ? "自動存檔" : "手動存檔 " + slot) + " 已完成（第 " + level + " 關）。";
                 return true;
             }
@@ -605,12 +1005,9 @@ namespace SDGAdventure.FrontEnd
                     if (ledger.materialIds.Count != original.sceneStateV5.level03Ledger.materialIds.Count)
                     { reason = "ledger-material-count"; return false; }
                 }
-                // R4: Unity inline-serialized classes may deserialize a null optional
-                // Level02 held-box block as an empty object in a Level03 save.
-                // Remove ONLY a provably empty cross-level placeholder; never remove
-                // a real carrying state or relax production/ledger validation.
-                if (level == 3 && SDGSceneWorldSaveV5.NormalizeLevel03EmptyHeldBoxR4(back.sceneStateV5))
-                    Debug.Log("[SDG Progress R4] Ignored an empty Level02-only field in a Level03 JSON readback.");
+                SDGSceneWorldSaveV5.NormalizeEmptyBlocks(back.sceneStateV5);
+                if (original.sceneStateV5.level02HeldBox != null && back.sceneStateV5.level02HeldBox == null)
+                { reason = "held-box-lost"; return false; }
                 if (!SDGSceneWorldSaveV5.Valid(back.sceneStateV5, level))
                 {
                     reason = "world-v5-validation:" + SDGSceneWorldSaveV5.ExplainInvalidR4(back.sceneStateV5, level);
@@ -633,6 +1030,8 @@ namespace SDGAdventure.FrontEnd
                     back.level04World.inventory.items.Count != original.level04World.inventory.items.Count)
                 { reason = "level04-roundtrip"; return false; }
             }
+            if (!CanReconstruct(back) || JsonUtility.ToJson(back.checkpoint) != JsonUtility.ToJson(original.checkpoint))
+            { reason = "M4-invalid-checkpoint"; return false; }
             return true;
         }
 
@@ -646,11 +1045,12 @@ namespace SDGAdventure.FrontEnd
             {
                 var info = new FileInfo(path);
                 if (info.Length <= 0 || info.Length > 4 * 1024 * 1024) return false;
-                record = JsonUtility.FromJson<SDGProgressRecordV1>(File.ReadAllText(path));
-                // The same conservative normalization must apply when loading the
-                // committed file; otherwise a checkpoint may save but not load.
-                if (record != null && record.levelNumber == 3)
-                    SDGSceneWorldSaveV5.NormalizeLevel03EmptyHeldBoxR4(record.sceneStateV5);
+                byte[] bytes = File.ReadAllBytes(path);
+                using (var reader = new StreamReader(new MemoryStream(bytes)))
+                    record = ReadRecord(reader.ReadToEnd());
+                if (record != null) record.fileHash = Fingerprint(bytes);
+                if (record != null && record.levelNumber <= 3)
+                    SDGSceneWorldSaveV5.NormalizeEmptyBlocks(record.sceneStateV5);
                 return record != null && record.version == 2 && record.slot == slot &&
                        (string.IsNullOrEmpty(record.ownerId) ? SDGSaveProfilesV2.ActiveId == "original" : record.ownerId == SDGSaveProfilesV2.ActiveId) &&
                        record.hasPlayerPosition &&
@@ -673,6 +1073,7 @@ namespace SDGAdventure.FrontEnd
                 if (record.levelNumber <= 3 && !SDGSceneWorldSaveV5.Valid(record.sceneStateV5, record.levelNumber)) continue;
                 if (record.levelNumber == 4 &&
                     (record.level04World == null || record.level04World.battle == null || record.level04World.inventory == null)) continue;
+                if (!CanReconstruct(record)) continue;
                 if (!DateTime.TryParse(record.savedUtc, CultureInfo.InvariantCulture,
                     DateTimeStyles.RoundtripKind, out DateTime parsed)) continue;
                 if (best == -1 || parsed.ToUniversalTime() > bestDate)
@@ -691,7 +1092,13 @@ namespace SDGAdventure.FrontEnd
                 message = "請先離開工廠電網終端，再讀取存檔。";
                 return false;
             }
-            if (!TryReadSlot(slot, out SDGProgressRecordV1 record))
+            if (!TryReadLoadable(slot, out var record, out message)) return false;
+            return StartLoad(record, false, out message);
+        }
+
+        internal static bool TryReadLoadable(int slot, out SDGProgressRecordV1 record, out string message)
+        {
+            if (!TryReadSlot(slot, out record))
             {
                 message = "這個欄位沒有有效存檔。";
                 return false;
@@ -707,7 +1114,13 @@ namespace SDGAdventure.FrontEnd
                  record.level04World.inventory == null))
             {
                 message = "舊存檔沒有 Boss 戰鬥位置／AI／武器快照，不能完整恢復。請先備份舊欄，再用 R4 建立新存檔。";
-                Debug.LogWarning("[SDG FullScene R4] LEGACY SLOT REJECTED: slot=" + slot);
+                if (!SDGLoadGameR1.SwitchOpen)
+                    Debug.LogWarning("[SDG FullScene R4] LEGACY SLOT REJECTED: slot=" + slot);
+                return false;
+            }
+            if (!CanReconstruct(record))
+            {
+                message = "關卡資料不完整或版本不相容，原存檔已保留。";
                 return false;
             }
             if (!Application.CanStreamedLevelBeLoaded(record.scenePath))
@@ -715,22 +1128,35 @@ namespace SDGAdventure.FrontEnd
                 message = "存檔關卡未加入 Build Settings：" + record.scenePath;
                 return false;
             }
+            message = "";
+            return true;
+        }
+
+        private static void ApplyLoadedSummary(SDGProgressRecordV1 record)
+        {
+            PlayerPrefs.SetString("SDG_FE_PlayerName", record.playerName ?? "回收探險者");
+            if (!string.IsNullOrEmpty(record.avatarKey))
+                PlayerPrefs.SetString("SDG_FE_SelectedAvatar", record.avatarKey);
+            PlayerPrefs.SetInt("SDG_FE_Experience", Mathf.Max(0, record.experience));
+            PlayerPrefs.SetInt("SDG_FE_ExperienceMax", Mathf.Max(1, record.experienceMax));
+            PlayerPrefs.SetInt("SDG_FE_PlayerHealth", Mathf.Clamp(record.health, 0, Mathf.Max(1, record.maxHealth)));
+            PlayerPrefs.SetInt("SDG_FE_PlayerHealthMax", Mathf.Max(1, record.maxHealth));
+            instance.ReadPassages(record);
+            instance.completedMask = record.completedMask & 15;
+            // Loading the slot restores its recorded summary, not the later in-memory value.
+            instance.playSeconds = Mathf.Max(0, record.totalPlaySeconds);
+            instance.PersistSummary();
+            UpdateFrontEndBridge(record);
+        }
+
+        private static bool StartLoad(SDGProgressRecordV1 record, bool isSwitch, out string message)
+        {
             if (instance == null) { message = "存檔服務尚未啟動。"; return false; }
+            if (restoreHealthPending || instance.switchFailed || instance.departing || instance.switching) { message = "目前無法讀取。"; return false; }
+            int slot = record.slot;
             try
             {
-                // Apply meta only after file+scene validation, before scene activation.
-                PlayerPrefs.SetString("SDG_FE_PlayerName", record.playerName ?? "回收探險者");
-                if (!string.IsNullOrEmpty(record.avatarKey))
-                    PlayerPrefs.SetString("SDG_FE_SelectedAvatar", record.avatarKey);
-                PlayerPrefs.SetInt("SDG_FE_Experience", Mathf.Max(0, record.experience));
-                PlayerPrefs.SetInt("SDG_FE_ExperienceMax", Mathf.Max(1, record.experienceMax));
-                PlayerPrefs.SetInt("SDG_FE_PlayerHealth", Mathf.Clamp(record.health, 0, Mathf.Max(1, record.maxHealth)));
-                PlayerPrefs.SetInt("SDG_FE_PlayerHealthMax", Mathf.Max(1, record.maxHealth));
-                instance.completedMask = record.completedMask & 15;
-                // Loading the slot restores its recorded summary, not the later in-memory value.
-                instance.playSeconds = Mathf.Max(0, record.totalPlaySeconds);
-                instance.PersistSummary();
-                UpdateFrontEndBridge(record);
+                instance.switching = isSwitch;
                 pendingRestore = record;
                 restoreHealthPending = true;
                 Debug.Log("[SDG Progress R2] LOADING slot=" + slot + " level=" + record.levelNumber
@@ -745,8 +1171,9 @@ namespace SDGAdventure.FrontEnd
             {
                 pendingRestore = null;
                 restoreHealthPending = false;
-                Time.timeScale = 1f;
-                message = "讀取失敗：" + ex.Message;
+                instance.switching = false;
+                Time.timeScale = isSwitch ? 0f : 1f;
+                message = isSwitch ? "讀取失敗，請稍後再試。" : "讀取失敗：" + ex.Message;
                 Debug.LogError("[SDG Progress] " + ex);
                 return false;
             }
@@ -759,20 +1186,18 @@ namespace SDGAdventure.FrontEnd
 
         private void OnApplicationFocus(bool hasFocus)
         {
-            if (!hasFocus) FlushAndAutoSave();
+            if (!hasFocus) FlushSummary();
         }
         private void OnApplicationPause(bool paused)
         {
-            if (paused) FlushAndAutoSave();
+            if (paused) FlushSummary();
         }
-        private void OnApplicationQuit() { FlushAndAutoSave(); }
+        private void OnApplicationQuit() => FlushSummary();
 
-        private void FlushAndAutoSave()
+        private void FlushSummary()
         {
-            PersistSummary();
-            int level = LevelOf(SceneManager.GetActiveScene().path);
-            if (AutoSaveEnabled && level != 0 && !TerminalBlocksSave(level))
-                TrySave(0, out _);
+            if (!departing && !switching && !switchFailed && !restoreHealthPending)
+                PersistSummary();
         }
 
         private void PersistSummary()
@@ -829,19 +1254,31 @@ namespace SDGAdventure.FrontEnd
             return SDGSaveProfilesV2.SlotPath(slot);
         }
 
-        private static void WriteAtomic(string target, string body)
+        private static SDGProgressRecordV1 CommitStaged(string stage, string path, SDGProgressRecordV1 record,
+            SlotIdentity expected, string hash)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(target));
-            string temp = target + ".tmp";
-            File.WriteAllText(temp, body, new System.Text.UTF8Encoding(false));
-            if (!File.Exists(target)) { File.Move(temp, target); return; }
-            string backup = target + ".bak";
-            try { File.Replace(temp, target, backup); }
-            catch (PlatformNotSupportedException)
+            if (Fingerprint(File.ReadAllBytes(stage)) != hash)
+                throw new IOException("驗證後暫存內容已變更。");
+            bool existed = expected != null ? !expected.Missing : File.Exists(path);
+            string backup = path + ".bak";
+            // Only promote the exact validated file. Never delete an existing slot as a fallback.
+            if (existed) File.Replace(stage, path, backup);
+            else File.Move(stage, path);
+            try
             {
-                File.Copy(target, backup, true);
-                File.Delete(target);
-                File.Move(temp, target);
+                if (TryReadSlot(record.slot, out var committed) && committed.savedUtc == record.savedUtc &&
+                    committed.fileHash == hash) return committed;
+                throw new IOException("存檔寫入後驗證失敗。");
+            }
+            catch
+            {
+                // Do not roll back over a different writer's file.
+                if (File.Exists(path) && Fingerprint(File.ReadAllBytes(path)) == hash)
+                {
+                    if (existed) File.Replace(backup, path, null);
+                    else File.Move(path, stage);
+                }
+                throw;
             }
         }
 
@@ -948,9 +1385,7 @@ namespace SDGAdventure.FrontEnd
             Level04PlasmaPickup.RestorePickupFromSave(UnityEngine.SceneManagement.SceneManager.GetActiveScene(),
                 state.worldPlasmaCollected, state.droppedPlasma,
                 state.droppedPlasmaPosition, state.droppedPlasmaRotation);
-            // Last: only now allow Level04ModuleAdapter to update its task list
-            // (and, for 5/5, show the normal completion screen).
-            restoreHealthPending = false;
+            // Restoring 5/5 unlocks the shutter. It does not constitute another departure.
             house.NotifyRestored();
         }
 
@@ -978,23 +1413,29 @@ namespace SDGAdventure.FrontEnd
             return state;
         }
 
-        private static void RestoreLevel04Inventory(SDGProgressLevel04InventoryV2 state)
+        private static bool ValidInventory(SDGProgressLevel04InventoryV2 state)
         {
             if (state == null || state.schema != 2 || state.items == null ||
                 state.quickSlots == null || state.quickSlots.Length != 5 ||
                 state.selectedSlot < 0 || state.selectedSlot >= 5 ||
                 state.ammoInMagazine < 0 || state.ammoInMagazine > 24 ||
                 state.reserveAmmo < 0 || state.reserveAmmo > 120)
-                throw new InvalidDataException("Invalid R4 inventory snapshot.");
+                return false;
             var ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (var item in state.items)
                 if (item == null || string.IsNullOrEmpty(item.id) || item.quantity < 1 ||
                     item.quantity > 100000 || !ids.Add(item.id))
-                    throw new InvalidDataException("Corrupt or duplicate inventory item.");
+                    return false;
             var slotIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (string id in state.quickSlots)
                 if (!string.IsNullOrEmpty(id) && (!ids.Contains(id) || !slotIds.Add(id)))
-                    throw new InvalidDataException("Corrupt quick-slot assignment.");
+                    return false;
+            return true;
+        }
+
+        private static void RestoreLevel04Inventory(SDGProgressLevel04InventoryV2 state)
+        {
+            if (!ValidInventory(state)) throw new InvalidDataException("Invalid inventory snapshot.");
             EcoAdventureRuntime bag = EcoAdventureRuntime.Instance;
             if (!bag || bag.quickSlots == null || bag.quickSlots.Length != 5)
                 throw new InvalidOperationException("Persistent inventory unavailable for restoration.");
@@ -1018,104 +1459,12 @@ namespace SDGAdventure.FrontEnd
                 + "/" + state.reserveAmmo);
         }
 
-        private static void RestoreLevel04View(Component player, SDGProgressLevel04WorldV1 state, Quaternion playerRotation)
-        {
-            var motor = player as SharedFirstPersonController;
-            if (!motor) throw new InvalidOperationException("Player view controller missing.");
-            PlayerViewPreference.Mode = state.thirdPerson ? PlayerViewMode.ThirdPerson : PlayerViewMode.FirstPerson;
-            var rig = motor.GetComponent<PlayerPerspectiveRig>();
-            if (rig) rig.ApplyMode();
-            motor.RestoreViewFromSave(state.viewPitch, state.viewYaw);
-            motor.transform.rotation = playerRotation;
-            Debug.Log("[SDG FullScene R4] VIEW RESTORED pitch=" + state.viewPitch
-                + " yaw=" + state.viewYaw);
-        }
-
-        private static bool TryCapturePlayerHealth(Component player, ref int current, ref int maximum)
-        {
-            // Read the live player health, rather than a possibly delayed HUD/PlayerPrefs mirror.
-            foreach (Component component in player.GetComponents<Component>())
-            {
-                if (component == null) continue;
-                Type type = component.GetType();
-                PropertyInfo hp = type.GetProperty("CurrentHealth", BindingFlags.Public | BindingFlags.Instance);
-                PropertyInfo max = type.GetProperty("MaxHealth", BindingFlags.Public | BindingFlags.Instance);
-                if (hp == null || max == null || !hp.CanRead || !max.CanRead) continue;
-                try
-                {
-                    int valueMax = Mathf.Max(1, Convert.ToInt32(max.GetValue(component, null)));
-                    int valueCurrent = Mathf.Clamp(Convert.ToInt32(hp.GetValue(component, null)), 0, valueMax);
-                    maximum = valueMax;
-                    current = valueCurrent;
-                    return true;
-                }
-                catch (Exception ex)
-                {
-                    Debug.LogWarning("[SDG Progress] Live HP capture failed: " + ex.Message);
-                }
-            }
-            return false;
-        }
-
-        private static bool TryRestorePlayerHealth(Component player, int savedHealth)
-        {
-            foreach (Component component in player.GetComponents<Component>())
-            {
-                if (component == null) continue;
-                Type type = component.GetType();
-                MethodInfo method = type.GetMethod("RestoreFromSave", BindingFlags.Public | BindingFlags.Instance,
-                    null, new Type[] { typeof(int) }, null);
-                PropertyInfo hp = type.GetProperty("CurrentHealth", BindingFlags.Public | BindingFlags.Instance);
-                PropertyInfo max = type.GetProperty("MaxHealth", BindingFlags.Public | BindingFlags.Instance);
-                if (method == null || hp == null || max == null || !hp.CanRead || !max.CanRead) continue;
-                try
-                {
-                    method.Invoke(component, new object[] { savedHealth });
-                    int actualMax = Mathf.Max(1, Convert.ToInt32(max.GetValue(component, null)));
-                    int actualHP = Mathf.Clamp(Convert.ToInt32(hp.GetValue(component, null)), 0, actualMax);
-                    SDGFrontEndPlayerVitals.ReportHealth(actualHP, actualMax);
-                    return true;
-                }
-                catch (Exception ex)
-                {
-                    Debug.LogWarning("[SDG Progress] Player HP restoration failed: " + ex.Message);
-                }
-            }
-            return false;
-        }
-
         private static Component FindLocalPlayer(string scenePath)
         {
-            var behaviours = FindObjectsOfType<MonoBehaviour>();
-            for (int i = 0; i < behaviours.Length; i++)
-            {
-                var candidate = behaviours[i];
-                if (candidate != null && candidate.gameObject.scene.path == scenePath &&
-                    (candidate.GetType().Name == "SharedFirstPersonController" ||
-                     candidate.GetType().Name == "C3FirstPersonController"))
-                    return candidate;
-            }
-            return null;
-        }
-
-        private static bool TryTeleport(Component player, Vector3 position, Quaternion rotation)
-        {
-            try
-            {
-                var method = player.GetType().GetMethod("Teleport", BindingFlags.Instance | BindingFlags.Public,
-                    null, new[] { typeof(Vector3), typeof(Quaternion) }, null);
-                if (method != null)
-                    method.Invoke(player, new object[] { position, rotation });
-                else
-                {
-                    CharacterController controller = player.GetComponent<CharacterController>();
-                    if (controller != null) controller.enabled = false;
-                    player.transform.SetPositionAndRotation(position, rotation);
-                    if (controller != null) controller.enabled = true;
-                }
-                return true;
-            }
-            catch (Exception ex) { Debug.LogWarning("[SDG Progress] Teleport: " + ex.Message); return false; }
+            Component player = LevelOf(scenePath) == 3
+                ? (Component)FindSceneComponent<C3TreasurePuzzle.C3FirstPersonController>(scenePath)
+                : FindSceneComponent<SharedFirstPersonController>(scenePath);
+            return player && player.gameObject.activeInHierarchy && player.GetComponent<CharacterController>() ? player : null;
         }
 
         private static List<SDGProgressDoorV1> CaptureDoors(string scenePath)
@@ -1238,7 +1587,7 @@ namespace SDGAdventure.FrontEnd
         public SDGC3ReceiptLedgerR1 level03Ledger;
     }
 
-    public static class SDGSceneWorldSaveV5
+    public static partial class SDGSceneWorldSaveV5
     {
         private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         private static string authoredScene;
@@ -1288,7 +1637,7 @@ namespace SDGAdventure.FrontEnd
                 result.AddRange(root.GetComponentsInChildren<Transform>(true));
             return result;
         }
-        private static string Key(Transform obj)
+        internal static string Key(Transform obj)
         {
             var part = obj.GetComponent<C3TreasurePuzzle.C3CollectiblePart>();
             if (part && !string.IsNullOrEmpty(part.PartId)) return "@C3Part:" + part.PartId;
@@ -1366,15 +1715,23 @@ namespace SDGAdventure.FrontEnd
         {
             switch (kind)
             {
-                case "bool": return value == "1";
+                case "bool":
+                    if (value != "0" && value != "1") throw new FormatException("Invalid boolean.");
+                    return value == "1";
                 case "int": return int.Parse(value, CultureInfo.InvariantCulture);
-                case "float": return float.Parse(value, CultureInfo.InvariantCulture);
+                case "float":
+                    float number = float.Parse(value, CultureInfo.InvariantCulture);
+                    if (!float.IsFinite(number)) throw new FormatException("Invalid number.");
+                    return number;
                 case "string": return value ?? "";
-                case "enum": return Enum.ToObject(type, int.Parse(value, CultureInfo.InvariantCulture));
+                case "enum":
+                    object member = Enum.ToObject(type, int.Parse(value, CultureInfo.InvariantCulture));
+                    if (!Enum.IsDefined(type, member)) throw new FormatException("Invalid enum.");
+                    return member;
                 case "bool[]":
                     if (string.IsNullOrEmpty(value)) return new bool[0];
                     var b = value.Split(','); var result = new bool[b.Length];
-                    for (int i = 0; i < result.Length; i++) result[i] = b[i] == "1";
+                    for (int i = 0; i < result.Length; i++) result[i] = (bool)Decode(b[i], "bool", typeof(bool));
                     return result;
                 case "int[]":
                     if (string.IsNullOrEmpty(value)) return new int[0];
@@ -1392,6 +1749,7 @@ namespace SDGAdventure.FrontEnd
                             float.Parse(coordinates[0], CultureInfo.InvariantCulture),
                             float.Parse(coordinates[1], CultureInfo.InvariantCulture),
                             float.Parse(coordinates[2], CultureInfo.InvariantCulture));
+                        if (!float.IsFinite(vectors[i].sqrMagnitude)) throw new FormatException("Invalid vector.");
                     }
                     return vectors;
                 case "string-set": return new HashSet<string>(string.IsNullOrEmpty(value)
@@ -1531,7 +1889,8 @@ namespace SDGAdventure.FrontEnd
             foreach (var root in scene.GetRootGameObjects())
             {
                 foreach (Rigidbody body in root.GetComponentsInChildren<Rigidbody>(true))
-                    if (body) capturePaths.Add(Key(body.transform));
+                    if (body && !body.GetComponent<EcoQuantumWorldPickup>() && !body.GetComponent<EcoMaterialWorldPickup>())
+                        capturePaths.Add(Key(body.transform));
                 if (level == 1)
                 {
                     foreach (TreasureDetector detector in root.GetComponentsInChildren<TreasureDetector>(true))
@@ -1561,22 +1920,25 @@ namespace SDGAdventure.FrontEnd
             }
             return state;
         }
-        // R4: Unity JsonUtility can instantiate a null serializable inline
-        // reference as an empty object on readback. For Level03 only, a Level02
-        // held box is not legal; normalize only when there is NO recorded box
-        // path, collision array or non-default movement metadata.
-        public static bool NormalizeLevel03EmptyHeldBoxR4(SDGSceneWorldV5 state)
+        // JsonUtility writes null inline records as objects. Compare against the
+        // exact round-trip of an absent field, including every flag and array.
+        // Never discard actual cargo, production progress, or receipts.
+        private static readonly SDGSceneWorldV5 EmptyBlocks =
+            JsonUtility.FromJson<SDGSceneWorldV5>(JsonUtility.ToJson(new SDGSceneWorldV5()));
+
+        internal static void NormalizeEmptyBlocks(SDGSceneWorldV5 state)
         {
-            if (state == null || state.level != 3 || state.level02HeldBox == null)
-                return false;
-            SDGWorldLevel02HeldBoxV5 held = state.level02HeldBox;
-            if (!string.IsNullOrEmpty(held.path) ||
-                (held.previousPlayerIgnores != null && held.previousPlayerIgnores.Length != 0) ||
-                held.previousKinematic || held.previousGravity || held.previousDetectCollisions ||
-                held.previousInterpolation != 0 || held.previousCollisionMode != 0)
-                return false;
-            state.level02HeldBox = null;
-            return true;
+            if (state == null) return;
+            if (state.level02HeldBox != null &&
+                JsonUtility.ToJson(state.level02HeldBox) == JsonUtility.ToJson(EmptyBlocks.level02HeldBox))
+                state.level02HeldBox = null;
+            if (state.level != 1 && state.level != 2) return;
+            if (state.level03Production != null &&
+                JsonUtility.ToJson(state.level03Production) == JsonUtility.ToJson(EmptyBlocks.level03Production))
+                state.level03Production = null;
+            if (state.level03Ledger != null &&
+                JsonUtility.ToJson(state.level03Ledger) == JsonUtility.ToJson(EmptyBlocks.level03Ledger))
+                state.level03Ledger = null;
         }
 
         // Explicit, read-only diagnostics: never change the validity policy
@@ -1647,6 +2009,7 @@ namespace SDGAdventure.FrontEnd
                 if (!b || !Fields.ContainsKey(Name(b))) continue;
                 behaviourMap[Key(b.transform) + "|" + b.GetType().FullName + "|" + Ordinal(b)] = b;
             }
+            ValidateBindings(scene, state, behaviourMap, objects);
             // Validate level-3 production and ledger BEFORE any field mutation.
             C3TreasurePuzzle.C3RecyclingLine level03Line = null;
             EcoAdventureRuntime level03Runtime = null;
@@ -1699,9 +2062,10 @@ namespace SDGAdventure.FrontEnd
                 MonoBehaviour target = behaviourMap[c.path + "|" + c.type + "|" + c.ordinal];
                 if (!Fields.TryGetValue(Name(target), out string[] allowed) || c.values.Count != allowed.Length)
                     throw new InvalidOperationException("World component schema mismatch: " + c.type);
+                var unique = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var item in c.values)
                 {
-                    if (item == null || Array.IndexOf(allowed, item.name) < 0) throw new InvalidOperationException("Unknown saved field.");
+                    if (item == null || !unique.Add(item.name) || Array.IndexOf(allowed, item.name) < 0) throw new InvalidOperationException("Unknown saved field.");
                     FieldInfo f = target.GetType().GetField(item.name, Flags);
                     if (f == null || PrimitiveKind(f.FieldType) != item.kind) throw new InvalidOperationException("Saved field type mismatch.");
                     Decode(item.value, item.kind, f.FieldType); // validation pass
@@ -1750,10 +2114,14 @@ namespace SDGAdventure.FrontEnd
                         b = t.gameObject.AddComponent<Rigidbody>();
                     else throw new InvalidOperationException("Missing physics component: " + s.path);
                 }
-                if (b) { b.isKinematic = true; b.velocity = Vector3.zero; b.angularVelocity = Vector3.zero; }
+                if (b) b.isKinematic = true;
                 t.SetPositionAndRotation(s.position, s.rotation);
                 if (b)
-                { b.isKinematic = s.isKinematic; b.useGravity = s.useGravity; b.velocity = s.velocity; b.angularVelocity = s.angularVelocity; }
+                {
+                    b.isKinematic = s.isKinematic;
+                    b.useGravity = s.useGravity;
+                    if (!b.isKinematic) { b.velocity = s.velocity; b.angularVelocity = s.angularVelocity; }
+                }
                 if (t.gameObject.activeSelf != s.active) t.gameObject.SetActive(s.active);
             }
             // Rebuild ignore-collision relationships only AFTER Rigidbody poses have
@@ -1772,13 +2140,14 @@ namespace SDGAdventure.FrontEnd
                 level03Runtime.RestoreRecyclingLedgerFromSaveR1(state.level03Ledger);
                 level03Line.RestoreCompletedCheckpointR1(state.level03Production);
             }
+            foreach (var component in behaviours)
+                if (component is SlidingStarGate gate) gate.RestoreCheckpointGeometry();
             // Refresh only proven non-mutating display / visuals routines after field reconstruction.
             foreach (MonoBehaviour target in behaviours)
             {
                 if (!target) continue;
                 string name = Name(target);
                 string method = name == "TreasureDetector" ? "UpdateDistanceUI" :
-                    name == "SlidingStarGate" ? "MoveLeaves" :
                     name == "SDGLevel03StoryV2Controller" ? "RefreshTask" : null;
                 if (method == null) continue;
                 MethodInfo refresh = target.GetType().GetMethod(method, Flags, null, Type.EmptyTypes, null);

@@ -204,7 +204,7 @@ namespace SDGAdventure.FrontEnd.Editor
                     "Left=click player portrait to switch save owner; new owner; name/progress/playtime\n" +
                     "Right=Auto + Manual1 + Manual2 + Manual3; choose/load/save/delete\n" +
                     "Files=original profile keeps old unscoped saves, new profiles use independent files\n" +
-                    "Settings=keeps auto-save toggle; F5 & pause actions are preserved\n" +
+                    "Settings=keeps auto-save toggle\n" +
                     "Limit=menu save unavailable outside levels; per-level mission inventories not yet adapted\n" +
                     "LevelScenes=unchanged\n" +
                     "VisualPlaymodeValidation=PENDING\n";

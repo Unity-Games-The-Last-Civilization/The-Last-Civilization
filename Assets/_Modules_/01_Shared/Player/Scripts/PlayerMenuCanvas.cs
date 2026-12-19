@@ -4,9 +4,22 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
+using SDGAdventure.SharedAudio;
 
 namespace SDGAdventure.SharedPlayer
 {
+    // Optional front-end presenter. Player-only scenes can still use the legacy panel.
+    public interface IPlayerPauseView
+    {
+        Sprite Background { get; }
+        Button AddSettingsButton(Image surface, Text label);
+        bool Visible { get; }
+        bool BlocksTaskList { get; }
+        bool Cancel();
+        void Show();
+        void Hide();
+    }
+
     // Screen-space Canvas keeps menu layout independent of IMGUI event order and Game View zoom.
     public sealed class PlayerMenuCanvas : MonoBehaviour
     {
@@ -51,7 +64,23 @@ namespace SDGAdventure.SharedPlayer
         private float preferredHeight;
         private PlayerPauseMenu activePauseMenu;
 
-        public bool IsVisible => overlay != null && overlay.activeSelf;
+        public static Func<PlayerPauseMenu, IPlayerPauseView> CreatePauseView { get; set; }
+        private IPlayerPauseView pauseView;
+        private Image pauseBackdrop;
+        private bool settingsNavigation;
+        private Button settingsFooter;
+
+        public bool CustomPauseVisible => pauseView?.Visible == true;
+        public bool IsVisible => CustomPauseVisible || (overlay != null && overlay.activeSelf);
+        public bool BlocksTaskList => CustomPauseVisible && pauseView.BlocksTaskList;
+        public bool CancelPauseLayer() => CustomPauseVisible && pauseView.Cancel();
+
+        public static IEnumerable<(string label, string key)> CurrentBindings(PlayerInputService input)
+        {
+            foreach (var row in BindingRows)
+                yield return (row.label, input.Keybindings.BindingDisplay(row.map, row.action, row.index));
+        }
+
         public RectTransform Panel => panel;
 
         public void Build()
@@ -158,11 +187,28 @@ namespace SDGAdventure.SharedPlayer
         public void Hide()
         {
             activePauseMenu = null;
+            pauseView?.Hide();
             if (overlay != null) overlay.SetActive(false);
+            if (pauseBackdrop && pauseBackdrop.gameObject.activeSelf)
+            {
+                pauseBackdrop.gameObject.SetActive(false);
+                overlay.GetComponentInParent<Canvas>(true).sortingOrder = 500;
+            }
         }
 
         public void ShowPause(PlayerPauseMenu menu)
         {
+            if (OfficialFrontEndSession.Active && menu.ShowLevelActions && CreatePauseView != null)
+            {
+                pauseView ??= CreatePauseView(menu);
+                if (pauseView != null)
+                {
+                    activePauseMenu = null;
+                    overlay.SetActive(false);
+                    pauseView.Show();
+                    return;
+                }
+            }
             BeginPanel("暫停", 480f, menu.ShowLevelActions ? 510f : menu.HasTestReturnPoint ? 350f : 300f);
             activePauseMenu = menu;
             // Keep all primary actions visible in shorter Game views when possible.
@@ -188,7 +234,10 @@ namespace SDGAdventure.SharedPlayer
 
         public void ShowSettings(PlayerPauseMenu menu, PlayerInputService input)
         {
-            BeginPanel("操作設定", 680f, 650f);
+            bool usePauseNavigation = CustomPauseVisible;
+            BeginPanel("設定", 680f, 650f);
+            if (usePauseNavigation) SetSettingsNavigation(true);
+            AddAudioSettings();
             AddText("點擊按鍵欄位後，直接按下新按鍵。Esc 可取消。", 52f, 17);
             AddSensitivity(menu, input);
             sprintLabel = AddButton("", menu.ToggleSprintMode).GetComponentInChildren<Text>();
@@ -218,8 +267,26 @@ namespace SDGAdventure.SharedPlayer
             feedbackLabel = AddText("", 48f, 17);
             cancelRebindButton = AddButton("取消重綁", menu.CancelRebind);
             AddButton("恢復預設", menu.RestoreDefaults);
-            EndPanel("返回暫停選單", menu.BackToPause);
+            EndPanel(settingsNavigation ? null : "返回暫停選單", menu.BackToPause);
             RefreshSettings(menu, input);
+        }
+
+        // The existing footer geometry is also used by the focus-aware Settings back button.
+        private void SetSettingsNavigation(bool enabled)
+        {
+            settingsNavigation = enabled;
+            if (!settingsFooter)
+            {
+                settingsFooter = CreateButton("SettingsBack", panel, "返回暫停選單", () => footerAction?.Invoke());
+                var rect = (RectTransform)settingsFooter.transform;
+                var footer = (RectTransform)footerButton.transform;
+                rect.anchorMin = footer.anchorMin;
+                rect.anchorMax = footer.anchorMax;
+                rect.pivot = footer.pivot;
+                rect.sizeDelta = footer.sizeDelta;
+                rect.anchoredPosition = footer.anchoredPosition;
+            }
+            settingsFooter.gameObject.SetActive(enabled);
         }
 
         public void ShowTasks(PlayerPauseMenu menu, PlayerTaskJournal journal)
@@ -257,7 +324,7 @@ namespace SDGAdventure.SharedPlayer
 
         private void Update()
         {
-            if (!IsVisible || (lastWidth == Screen.width && lastHeight == Screen.height)) return;
+            if (CustomPauseVisible || !IsVisible || (lastWidth == Screen.width && lastHeight == Screen.height)) return;
             if (activePauseMenu != null && activePauseMenu.State == PlayerMenuState.Paused)
                 ShowPause(activePauseMenu);
             else ResizePanel();
@@ -267,6 +334,25 @@ namespace SDGAdventure.SharedPlayer
         {
             Build();
             activePauseMenu = null;
+            if (settingsNavigation) SetSettingsNavigation(false);
+            // Legacy settings and task panels opened from the new menu must still cover the HUD.
+            if (CustomPauseVisible)
+            {
+                if (!pauseBackdrop)
+                {
+                    var rect = CreateRect("PauseBackdrop", overlay.transform);
+                    rect.SetAsFirstSibling();
+                    pauseBackdrop = rect.gameObject.AddComponent<Image>();
+                    pauseBackdrop.sprite = pauseView.Background;
+                    pauseBackdrop.color = new Color(.4f, .4f, .4f, 1f);
+                    var fit = rect.gameObject.AddComponent<AspectRatioFitter>();
+                    fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+                    fit.aspectRatio = pauseBackdrop.sprite.rect.width / pauseBackdrop.sprite.rect.height;
+                }
+                pauseBackdrop.gameObject.SetActive(true);
+                overlay.GetComponentInParent<Canvas>(true).sortingOrder = 32000;
+            }
+            pauseView?.Hide();
             preferredWidth = width;
             preferredHeight = height;
             for (int i = content.childCount - 1; i >= 0; i--)
@@ -333,6 +419,62 @@ namespace SDGAdventure.SharedPlayer
             sensitivitySlider.SetValueWithoutNotify(input.Keybindings.Settings.mouseSensitivity);
         }
 
+        private void AddAudioSettings()
+        {
+            AddText("音量設定（即時儲存）", 36f, 20);
+            var sliders = new List<(AudioChannel channel, Slider slider, Text label, string name)>();
+            AddVolumeRow(AudioChannel.Master, "主音量", sliders);
+            AddVolumeRow(AudioChannel.Music, "背景音樂", sliders);
+            AddVolumeRow(AudioChannel.Interface, "介面音效", sliders);
+            AddVolumeRow(AudioChannel.Effects, "遊戲音效", sliders);
+            AddButton("恢復預設音量", () =>
+            {
+                var defaults = SharedAudioSettings.Defaults;
+                SharedAudioSettings.Save(defaults);
+                foreach (var row in sliders)
+                {
+                    row.slider.SetValueWithoutNotify(defaults.Get(row.channel));
+                    row.label.text = VolumeLabel(row.name, row.slider.value);
+                }
+            });
+            AddText("操作設定", 36f, 20);
+        }
+
+        private void AddVolumeRow(AudioChannel channel, string name,
+            List<(AudioChannel channel, Slider slider, Text label, string name)> sliders)
+        {
+            RectTransform row = CreateRect("Volume " + channel, content);
+            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 48f;
+            var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+            layout.spacing = 8f;
+            layout.childControlWidth = layout.childControlHeight = true;
+            Text label = CreateText("Value", row, 18, TextAnchor.MiddleLeft);
+            label.gameObject.AddComponent<LayoutElement>().preferredWidth = 180f;
+            RectTransform track = CreateRect("Slider", row);
+            track.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            track.gameObject.AddComponent<Image>().color = new Color(.28f, .37f, .48f, 1f);
+            Slider slider = track.gameObject.AddComponent<Slider>();
+            RectTransform handle = CreateRect("Handle", track);
+            handle.anchorMin = new Vector2(0f, 0f);
+            handle.anchorMax = new Vector2(0f, 1f);
+            handle.sizeDelta = new Vector2(14f, 0f);
+            Image handleImage = handle.gameObject.AddComponent<Image>();
+            handleImage.color = Color.white;
+            slider.handleRect = handle;
+            slider.targetGraphic = handleImage;
+            slider.SetValueWithoutNotify(SharedAudioSettings.Load().Get(channel));
+            label.text = VolumeLabel(name, slider.value);
+            slider.onValueChanged.AddListener(value =>
+            {
+                SharedAudioSettings.Save(SharedAudioSettings.Load().With(channel, value));
+                label.text = VolumeLabel(name, value);
+            });
+            sliders.Add((channel, slider, label, name));
+        }
+
+        private static string VolumeLabel(string name, float value) =>
+            name + "：" + Mathf.RoundToInt(value * 100f) + "%";
+
         private Text AddText(string value, float height, int size, TextAnchor alignment = TextAnchor.MiddleLeft)
         {
             Text label = CreateText("Label", content, size, alignment);
@@ -353,12 +495,12 @@ namespace SDGAdventure.SharedPlayer
             RectTransform rect = CreateRect(name, parent);
             Image image = rect.gameObject.AddComponent<Image>();
             image.color = new Color(0.22f, 0.32f, 0.43f, 1f);
-            Button button = rect.gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
-            if (action != null) button.onClick.AddListener(() => action());
             Text label = CreateText("Text", rect, 19, TextAnchor.MiddleCenter);
             label.text = value;
             Stretch(label.rectTransform, 8f, 8f, 2f, 2f);
+            Button button = settingsNavigation ? pauseView.AddSettingsButton(image, label) : rect.gameObject.AddComponent<Button>();
+            if (!settingsNavigation) button.targetGraphic = image;
+            if (action != null) button.onClick.AddListener(() => action());
             return button;
         }
 

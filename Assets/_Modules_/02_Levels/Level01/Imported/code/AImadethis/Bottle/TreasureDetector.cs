@@ -164,7 +164,7 @@ public class TreasureDetector : MonoBehaviour
 
         if (currentIndex >= totalCount)
         {
-            displayText += "已經找完\n去門口旁的機器互動";
+            displayText += "已經找完\n先在門旁供電，再與鐵捲門互動";
         }
         else if (distanceHistory.Count == 0)
         {

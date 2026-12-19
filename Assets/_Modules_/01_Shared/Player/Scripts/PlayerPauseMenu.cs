@@ -162,6 +162,8 @@ namespace SDGAdventure.SharedPlayer
         {
             if (State != PlayerMenuState.Settings) return;
             CancelRebind();
+            // Cancellation can set one last settings message before the pause view reads Feedback.
+            Feedback = "";
             State = PlayerMenuState.Paused;
             view.ShowPause(this);
         }
@@ -329,13 +331,14 @@ namespace SDGAdventure.SharedPlayer
             if (rebindFinishedFrame == Time.frameCount) return;
             if (State == PlayerMenuState.Tasks) CloseTasks();
             else if (State == PlayerMenuState.Settings) BackToPause();
-            else if (State == PlayerMenuState.Paused) Resume();
+            else if (State == PlayerMenuState.Paused && !view.CancelPauseLayer()) Resume();
         }
 
         private void HandleUiTaskList()
         {
             if (State == PlayerMenuState.Tasks) CloseTasks();
-            else if (State == PlayerMenuState.Paused && UsesExternalTaskView) OpenTasksFromPause();
+            else if (State == PlayerMenuState.Paused && !view.BlocksTaskList &&
+                     (UsesExternalTaskView || view.CustomPauseVisible)) OpenTasksFromPause();
         }
 
         private void ShowTasks()

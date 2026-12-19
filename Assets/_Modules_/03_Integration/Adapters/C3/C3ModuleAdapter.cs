@@ -1,4 +1,5 @@
 using C3TreasurePuzzle;
+using SDGAdventure.Shared;
 using SDGAdventure.ModuleSystem;
 using SDGAdventure.SharedPlayer;
 using UnityEngine;
@@ -84,16 +85,19 @@ namespace SDGAdventure.C3
             // project import can start with a zero ambient probe, leaving unlit factory
             // walls black until Unity refreshes the environment. Refresh once per load.
             DynamicGI.UpdateEnvironment();
-            device.Completed += OnCompleted;
-            if (device.LevelCompleted) OnCompleted();
+            RollingDoorExit.BindLevel(player.transform, () => device && device.CanLeave,
+                CompleteAtExit, "開啟 D 區閘門，前往第四關",
+                camera: () => interactor ? interactor.ViewCamera : null,
+                visible: () => view && view.ShowCompass, north: hud.NorthYawDegrees);
             return true;
         }
 
-        private void OnCompleted()
+        private bool CompleteAtExit()
         {
-            if (reported || coordinator == null || device == null || progress == null || puzzle == null ||
-                !device.LevelCompleted || !device.IsActivated || !progress.AllPartsCollected || !puzzle.PuzzleSolved)
-                return;
+            if (reported) return true;
+            if (coordinator == null || device == null || progress == null || puzzle == null ||
+                !device.TryCompleteAtExit() || !device.IsActivated || !progress.AllPartsCollected || !puzzle.PuzzleSolved)
+                return false;
             ModuleResult result = new ModuleResult
             {
                 ModuleId = Id,
@@ -102,10 +106,10 @@ namespace SDGAdventure.C3
                 PuzzleAttempts = puzzle.SubmissionCount,
                 PlaySeconds = device.CompletionSeconds
             };
-            reported = coordinator.ReportCompletion(this, result);
+            return reported = coordinator.ReportCompletion(this, result);
         }
 
-        private void RefreshTasks()
+        internal void RefreshTasks()
         {
             if (journal == null || progress == null || puzzle == null || device == null) return;
             journal.SetTasks(new[]
@@ -142,7 +146,6 @@ namespace SDGAdventure.C3
             if (hud != null) hud.CloseTaskSheet();
             if (device != null)
             {
-                device.Completed -= OnCompleted;
                 device.Activated -= RefreshTasks;
                 device.Running -= RefreshTasks;
                 device.Completed -= RefreshTasks;

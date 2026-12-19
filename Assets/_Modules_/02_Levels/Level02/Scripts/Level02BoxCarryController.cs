@@ -78,7 +78,7 @@ namespace SDGAdventure.SharedPlayer
         public bool IsRotatingHeldBox => heldBox != null && input != null &&
             input.Context == PlayerInputContext.Gameplay &&
             PlayerCursor.LockState == CursorLockMode.Locked &&
-            Mouse.current != null && Mouse.current.rightButton.isPressed;
+            Mouse.current != null && input.SecondaryHeld;
         public void SetCamera(Camera value) => playerCamera = value;
 
         private void Awake()
@@ -111,7 +111,9 @@ namespace SDGAdventure.SharedPlayer
             RefreshTarget();
             string key = input != null && input.Keybindings != null
                 ? input.Keybindings.BindingDisplay("Gameplay", "Interact", 0) : "F";
-            string prompt = heldBox != null ? "放下箱子  |  按住右鍵移動滑鼠旋轉" : boxTarget != null ? "拿起箱子" :
+            string rotate = heldBox != null && input != null && input.Keybindings != null
+                ? input.Keybindings.BindingDisplay("Gameplay", "ScanAim", 0) : "右鍵";
+            string prompt = heldBox != null ? "放下箱子  |  按住 " + rotate + " 移動滑鼠旋轉" : boxTarget != null ? "拿起箱子" :
                 target != null ? target.Prompt : "";
             Prompt = string.IsNullOrEmpty(prompt) ? "" : prompt + "  [" + key + "]";
         }

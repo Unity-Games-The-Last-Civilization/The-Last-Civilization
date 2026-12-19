@@ -17,12 +17,14 @@ namespace SDGAdventure.FrontEnd
     {
         private IEnumerator Start()
         {
-            // Some imported scenes enter paused because their overlay was initially active.
-            // Reset only during initial scene startup; the level's own pause manager handles ESC later.
+            // Only the first frame may release an imported, initially visible overlay.
+            // A later scan must never resume an actual pause or a checkpoint restore.
             for (int attempt = 0; attempt < 5; attempt++)
             {
-                HideKnownOverlays(gameObject.scene, true);
-                Time.timeScale = 1f;
+                int hidden = HideKnownOverlays(gameObject.scene, true);
+                if (attempt == 0 && hidden > 0 && !SDGPauseMenuR1.PauseVisible &&
+                    !SDGSaveProgressRuntimeV1.IsRestoringWorld)
+                    Time.timeScale = 1f;
                 yield return new WaitForSecondsRealtime(0.10f);
             }
         }

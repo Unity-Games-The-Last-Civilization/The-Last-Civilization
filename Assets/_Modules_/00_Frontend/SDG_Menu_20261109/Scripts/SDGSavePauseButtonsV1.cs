@@ -15,7 +15,7 @@ namespace SDGAdventure.FrontEnd
             foreach (PlayerPauseMenu pause in FindObjectsOfType<PlayerPauseMenu>())
             {
                 if (!pause || pause.State != PlayerMenuState.Paused ||
-                    pause.View == null || !pause.View.IsVisible || !pause.View.Panel) continue;
+                    pause.View == null || pause.View.CustomPauseVisible || !pause.View.IsVisible || !pause.View.Panel) continue;
                 Transform content = pause.View.Panel.Find("ScrollViewport/ScrollContent");
                 if (!content) continue;
                 Font font = null;

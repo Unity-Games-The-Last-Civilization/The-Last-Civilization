@@ -96,7 +96,7 @@ namespace SDGAdventure.FrontEnd
                                             PlayerPrefs.GetString("SDG_FE_PlayerName", "回收探險者"));
             if (leftSaved != null)
             {
-                string stamp = "尚無存檔（F5 可儲存）";
+                string stamp = "尚無存檔";
                 if (found && DateTime.TryParse(record.savedUtc, CultureInfo.InvariantCulture,
                     DateTimeStyles.RoundtripKind, out DateTime dt))
                     stamp = dt.ToLocalTime().ToString("yyyy/MM/dd HH:mm");

@@ -36,6 +36,11 @@ namespace SDGAdventure.SharedPlayer
         public int CompletedCount { get; private set; }
         public int TotalCount => tasks.Count;
         public event Action Changed;
+        // Semantic notifications are independent of the existing UI refresh event.
+        public static event Action<PlayerTaskJournal, bool, bool> ProgressChanged;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetNotifications() => ProgressChanged = null;
 
         public void Load(IPlayerTaskSource source)
         {
@@ -55,10 +60,19 @@ namespace SDGAdventure.SharedPlayer
                     throw new ArgumentException("Tasks need unique ids and titles.", nameof(entries));
                 replacement.Add(entry.Copy());
             }
+            bool published = false, updated = false;
+            foreach (PlayerTaskItem next in replacement)
+            {
+                PlayerTaskItem previous = tasks.Find(task => task.id == next.id);
+                if (previous == null) published |= !next.completed;
+                else if (previous.title != next.title || previous.description != next.description ||
+                    previous.completed != next.completed) updated = true;
+            }
             tasks.Clear();
             tasks.AddRange(replacement);
             Recount();
             Changed?.Invoke();
+            if (published || updated) ProgressChanged?.Invoke(this, published, updated);
         }
 
         public bool SetCompleted(string id, bool completed = true)
@@ -70,6 +84,7 @@ namespace SDGAdventure.SharedPlayer
                 task.completed = completed;
                 Recount();
                 Changed?.Invoke();
+                ProgressChanged?.Invoke(this, false, true);
                 return true;
             }
             return false;
