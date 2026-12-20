@@ -55,3 +55,4 @@ MonoBehaviour:
   gear: {fileID: 8283128834614850637, guid: 5453ea18ef412df47a567044148504f0, type: 3}
   warningPanel: {fileID: 21300000, guid: 298b553478ca4a2989ba465828a9dfac, type: 3}
   power: {fileID: -371230967553903899, guid: 5453ea18ef412df47a567044148504f0, type: 3}
+  settingsBrand: {fileID: 2816693405031832481, guid: f0a4d0f7e75de8947b5fbbb064f6e22a, type: 3}

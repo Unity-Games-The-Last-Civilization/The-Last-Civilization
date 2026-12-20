@@ -447,7 +447,7 @@ namespace SDGAdventure.FrontEnd
                 var panel = settingsRect.GetComponentInChildren<SDGGameSettingsPanelV1>(true);
                 if (panel)
                 {
-                    panel.controls = SDGControlsR1.Install(settingsRect, panel, progress.font);
+                    panel.controls = SDGControlsR1.Install(settingsRect, panel, mainContent);
                     frontEnd.controls = panel.controls;
                 }
                 Transform oldClose = frontEnd.settingsDialog.transform.Find("Close settings");
@@ -575,7 +575,7 @@ namespace SDGAdventure.FrontEnd
             if (root != null && !root.gameObject.activeSelf) root.gameObject.SetActive(true);
             RefreshSettingsInfo();
             var panel = frontEnd.settingsDialog.GetComponentInChildren<SDGGameSettingsPanelV1>(true);
-            if (panel && panel.tabs[2]) panel.tabs[2].Select();
+            if (panel && !panel.controls && panel.tabs[2]) panel.tabs[2].Select();
         }
 
         private void OpenNewPlayer()

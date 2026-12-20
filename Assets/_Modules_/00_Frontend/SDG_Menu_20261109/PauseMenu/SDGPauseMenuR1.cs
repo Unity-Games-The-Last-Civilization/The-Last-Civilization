@@ -11,7 +11,7 @@ using UnityEngine.SceneManagement;
 
 namespace SDGAdventure.FrontEnd
 {
-    public sealed class SDGPauseMenuR1 : MonoBehaviour, IPlayerPauseView
+    public sealed class SDGPauseMenuR1 : MonoBehaviour, IPlayerPauseView, IPlayerPauseSettingsView
     {
         private enum Page { Main, Controls, SwitchList, Switch, Home, Quit }
         private static readonly Color Gold = new Color32(255, 192, 20, 255);
@@ -22,8 +22,12 @@ namespace SDGAdventure.FrontEnd
 
         // References are shared with Main Menu R2, including the alpha silhouette of its plate.
         [SerializeField] private Sprite divider, factoryMark, stripes, play, gear, power;
+        [SerializeField] private RectTransform settingsBrand;
 
         private PlayerPauseMenu owner;
+        private Image factory;
+        private RectTransform settingsHost;
+        private SDGControlsR1 settingsView;
         private CanvasGroup main, dialog;
         [SerializeField] private Sprite warningPanel;
         private Image mission;
@@ -184,6 +188,7 @@ namespace SDGAdventure.FrontEnd
         private void Build()
         {
             var photo = Full(transform, "Factory", Color.white);
+            factory = photo;
             photo.sprite = Background;
             photo.rectTransform.pivot = Vector2.one * .5f;
             var fit = photo.gameObject.AddComponent<AspectRatioFitter>();
@@ -290,6 +295,7 @@ namespace SDGAdventure.FrontEnd
         public void Hide()
         {
             if (!Visible) return;
+            if (settingsHost) settingsHost.gameObject.SetActive(false);
             owner.Journal.Changed -= RefreshTasks;
             CloseSwitch();
             ResetPageFocus();
@@ -299,12 +305,43 @@ namespace SDGAdventure.FrontEnd
 
         private void ShowMain()
         {
+            if (settingsHost) settingsHost.gameObject.SetActive(false);
+            factory.gameObject.SetActive(true);
+            main.gameObject.SetActive(true);
             ResetPageFocus();
             CloseSwitch();
             page = Page.Main;
             dialog.gameObject.SetActive(false);
             main.interactable = main.blocksRaycasts = !slotsOpen;
             Navigate(actions);
+        }
+
+        public bool ShowSettings()
+        {
+            if (!settingsBrand || !PlayerInputService.Instance ||
+                PlayerInputService.Instance.Keybindings == null) return false;
+            if (!settingsHost)
+            {
+                settingsHost = Center(transform, "Shared Settings", 1672, 941);
+                settingsHost.gameObject.SetActive(false);
+                var panel = settingsHost.gameObject.AddComponent<SDGGameSettingsPanelV1>();
+                settingsView = SDGControlsR1.Install(settingsHost, panel, settingsBrand, owner.BackToPause);
+                panel.controls = settingsView;
+            }
+            ResetPageFocus();
+            main.gameObject.SetActive(false);
+            dialog.gameObject.SetActive(false);
+            factory.gameObject.SetActive(false);
+            settingsHost.SetAsLastSibling();
+            settingsHost.gameObject.SetActive(true);
+            return true;
+        }
+
+        public bool CancelSettings()
+        {
+            if (!settingsView || !settingsView.isActiveAndEnabled) return false;
+            settingsView.RequestCancel();
+            return true;
         }
 
         private void Open(Page next, int index)
@@ -573,6 +610,7 @@ namespace SDGAdventure.FrontEnd
 
         private void LateUpdate()
         {
+            if (settingsHost && settingsHost.gameObject.activeSelf) return;
             SyncSlots();
             if (page == Page.SwitchList || busy || slotsOpen || !TryStartNavigation(out bool backwards)) return;
             var target = backwards ? lastAction : firstAction;

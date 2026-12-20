@@ -20,6 +20,12 @@ namespace SDGAdventure.SharedPlayer
         void Hide();
     }
 
+    public interface IPlayerPauseSettingsView
+    {
+        bool ShowSettings();
+        bool CancelSettings();
+    }
+
     // Screen-space Canvas keeps menu layout independent of IMGUI event order and Game View zoom.
     public sealed class PlayerMenuCanvas : MonoBehaviour
     {
@@ -74,6 +80,8 @@ namespace SDGAdventure.SharedPlayer
         public bool IsVisible => CustomPauseVisible || (overlay != null && overlay.activeSelf);
         public bool BlocksTaskList => CustomPauseVisible && pauseView.BlocksTaskList;
         public bool CancelPauseLayer() => CustomPauseVisible && pauseView.Cancel();
+        public bool CancelSettingsLayer() =>
+            pauseView is IPlayerPauseSettingsView settings && settings.CancelSettings();
 
         public static IEnumerable<(string label, string key)> CurrentBindings(PlayerInputService input)
         {
@@ -235,6 +243,8 @@ namespace SDGAdventure.SharedPlayer
         public void ShowSettings(PlayerPauseMenu menu, PlayerInputService input)
         {
             bool usePauseNavigation = CustomPauseVisible;
+            if (usePauseNavigation && pauseView is IPlayerPauseSettingsView settings &&
+                settings.ShowSettings()) return;
             BeginPanel("設定", 680f, 650f);
             if (usePauseNavigation) SetSettingsNavigation(true);
             AddAudioSettings();

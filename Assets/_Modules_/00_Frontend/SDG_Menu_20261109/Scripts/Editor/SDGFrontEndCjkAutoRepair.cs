@@ -25,38 +25,49 @@ namespace SDGAdventure.FrontEnd.Editor
         private const string MirrorName = "_SDG_CJK_LegacyText";
         private static bool working;
         private static bool triedAuto;
+        private static bool pendingSceneSave;
+        private static bool changingPlayMode;
         private static double nextCheck;
 
         static SDGFrontEndCjkAutoRepair()
         {
             EditorApplication.update += AutoCheck;
+            EditorApplication.playModeStateChanged += OnPlayModeChanged;
             EditorSceneManager.sceneSaved += SceneSaved;
         }
 
+        private static void OnPlayModeChanged(PlayModeStateChange state)
+        {
+            changingPlayMode = state != PlayModeStateChange.EnteredEditMode;
+        }
+
+        private static bool CanRepair => !working && !changingPlayMode &&
+            !EditorApplication.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode &&
+            !EditorApplication.isCompiling && !EditorApplication.isUpdating;
+
         private static void AutoCheck()
         {
-            if (triedAuto)
+            if (triedAuto && !pendingSceneSave)
             {
                 EditorApplication.update -= AutoCheck;
                 return;
             }
-            if (EditorApplication.timeSinceStartup < nextCheck) return;
+            if (!CanRepair || EditorApplication.timeSinceStartup < nextCheck) return;
             nextCheck = EditorApplication.timeSinceStartup + 2.0;
-            if (EditorApplication.isCompiling || EditorApplication.isUpdating ||
-                EditorApplication.isPlayingOrWillChangePlaymode) return;
             if (AssetDatabase.LoadAssetAtPath<Font>(FontSource) == null) return;
             if (!File.Exists(ScenePath)) return;
             triedAuto = true; // Never spam Console if an unexpected error occurs.
+            pendingSceneSave = false;
             Apply(false);
         }
 
         private static void SceneSaved(Scene scene)
         {
             if (working || scene.path != ScenePath) return;
-            EditorApplication.delayCall += () =>
-            {
-                if (!EditorApplication.isPlayingOrWillChangePlaymode) Apply(false);
-            };
+            // Coalesce saves and leave the work queued until Edit Mode is stable.
+            pendingSceneSave = true;
+            EditorApplication.update -= AutoCheck;
+            EditorApplication.update += AutoCheck;
         }
 
         [MenuItem("SDG Adventure/前端 UI/04 一鍵修正繁體中文（免 TMP Atlas）")]
@@ -64,8 +75,7 @@ namespace SDGAdventure.FrontEnd.Editor
 
         private static void Apply(bool showDialog)
         {
-            if (working || EditorApplication.isCompiling || EditorApplication.isUpdating ||
-                EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (!CanRepair) return;
             working = true;
             try
             {

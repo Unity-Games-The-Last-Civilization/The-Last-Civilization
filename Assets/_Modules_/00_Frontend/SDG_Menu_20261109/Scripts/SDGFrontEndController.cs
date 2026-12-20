@@ -46,7 +46,7 @@ namespace SDGAdventure.FrontEnd
         [Header("Detected scene paths (WITHOUT .unity)")]
         public string[] levelScenePaths = new string[4];
         // The pause menu outlives this controller's scene. Keep only the configured entry path.
-        private const string MenuVersionLabel = "V2.6.2";
+        internal const string MenuVersionLabel = "V2.6.2";
         private float statusUntil;
         private Texture2D runtimeThumbnail;
 

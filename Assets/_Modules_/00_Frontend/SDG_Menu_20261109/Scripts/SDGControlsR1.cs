@@ -11,6 +11,8 @@ namespace SDGAdventure.FrontEnd
     public sealed partial class SDGControlsR1 : MonoBehaviour
     {
         SDGGameSettingsPanelV1 owner;
+        Transform brandSource;
+        Action returnToPause;
         PlayerInputService service;
         PlayerKeybindingController draft;
         InputActionAsset actions;
@@ -23,55 +25,71 @@ namespace SDGAdventure.FrontEnd
         readonly List<Selectable> sidebar = new List<Selectable>();
         readonly List<GameObject> rows = new List<GameObject>();
         int page, closedFrame = -1, resumeFrame = -1;
-        bool inverted;
+        bool inverted, appliedInvert;
+        bool cancelRequested;
         Button lastKey;
         internal bool OwnsEscape => isActiveAndEnabled || closedFrame == Time.frameCount;
 
-        internal static SDGControlsR1 Install(RectTransform dialog, SDGGameSettingsPanelV1 panel, Font font)
+        internal static SDGControlsR1 Install(RectTransform dialog, SDGGameSettingsPanelV1 panel,
+            Transform brand, Action returnToPause = null)
         {
             var root = new GameObject("Controls R1", typeof(RectTransform), typeof(CanvasGroup));
             root.SetActive(false);
             root.transform.SetParent(dialog, false);
             var view = root.AddComponent<SDGControlsR1>();
             view.owner = panel;
-            view.font = font;
+            view.brandSource = brand;
+            view.font = brand.Find("Progress").GetComponent<Text>().font;
+            view.returnToPause = returnToPause;
             view.group = root.GetComponent<CanvasGroup>();
             return view;
         }
 
         internal void Open(SDGSettingsDataV1 settings)
         {
-            if (isActiveAndEnabled) return;
+            if (actions) return;
             service = PlayerInputService.Instance;
             if (!service || service.Keybindings == null)
             {
-                owner.status.text = "找不到玩家輸入服務，無法調整操作。";
+                if (owner.status) owner.status.text = "找不到玩家輸入服務，無法調整操作。";
                 return;
             }
             draft = service.Keybindings.CreateDraft(out actions);
             if (!sensitivity) Build();
             group.interactable = true;
             transform.SetAsLastSibling();
+            // Clear the previous visit before any section can receive OnEnable or input.
+            category = -1;
+            page = -1;
+            SetContentVisible(false);
+            foreach (var section in sections) section.gameObject.SetActive(false);
             gameObject.SetActive(true);
             Fit();
             sensitivity.SetValueWithoutNotify(settings.sensitivity);
+            appliedInvert = SDGGameSettingsRuntimeV1.InvertY;
             Invert(settings.invertY);
-            ShowPage(0);
-            status.text = "選取按鍵即可變更，按 Esc 取消綁定。未套用的變更會在返回時捨棄。";
             navigating = false;
-            sensitivity.Select();
+            openedFrame = Time.frameCount;
+            // Returning from player management continues a previously confirmed Game tab.
+            if (returnToPlayer) SelectCategory(3);
+            else Navigate();
+            returnToPlayer = false;
         }
 
-        void Close(int tab)
+        internal void Close()
         {
+            // The rebind operation and the UI cancel action may see the same Escape.
+            if (!isActiveAndEnabled || openedFrame == Time.frameCount || resumeFrame == Time.frameCount) return;
             if (capture != null) { capture.Cancel(); return; }
             closedFrame = Time.frameCount;
             gameObject.SetActive(false);
-            owner.ReturnFromControls(tab);
+            transform.parent.gameObject.SetActive(false);
+            returnToPause?.Invoke();
         }
 
         void OnDisable()
         {
+            cancelRequested = false;
             capture?.Cancel();
             capture = null;
             resumeFrame = -1;
@@ -86,6 +104,8 @@ namespace SDGAdventure.FrontEnd
             if (!focused) capture?.Cancel();
         }
 
+        internal void RequestCancel() => cancelRequested = true;
+
         void LateUpdate()
         {
             Fit();
@@ -96,9 +116,11 @@ namespace SDGAdventure.FrontEnd
                 group.interactable = true;
                 if (lastKey) lastKey.Select();
             }
-            if (Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+            if (Time.frameCount == openedFrame) return;
+            if (cancelRequested || Keyboard.current?.escapeKey.wasPressedThisFrame == true)
             {
-                Close(-1);
+                cancelRequested = false;
+                Close();
                 return;
             }
             if (capture != null || !EventSystem.current) return;
@@ -119,9 +141,16 @@ namespace SDGAdventure.FrontEnd
         void Invert(bool enabledY)
         {
             inverted = enabledY;
-            SetOption(on, inverted);
-            SetOption(off, !inverted);
+            invertReading.text = "目前選擇　" + (inverted ? "開  ON" : "關  OFF");
             value.text = sensitivity.value.ToString("0.00");
+        }
+
+        void ShowSensitivityDraft(float proposed)
+        {
+            value.text = proposed.ToString("0.00");
+            status.text = Mathf.Approximately(proposed, SDGGameSettingsRuntimeV1.Current.sensitivity)
+                ? "滑鼠靈敏度與已套用的設定一致。"
+                : "滑鼠靈敏度尚未套用，按「套用」儲存。";
         }
 
         void Apply()
@@ -132,6 +161,7 @@ namespace SDGAdventure.FrontEnd
             service.SetMouseSensitivity(sensitivity.value);
             SDGGameSettingsRuntimeV1.ApplyControls(sensitivity.value, inverted);
             owner.SyncControls(sensitivity.value, inverted);
+            appliedInvert = inverted;
             status.text = "已套用並儲存操作設定。";
         }
 
@@ -139,7 +169,24 @@ namespace SDGAdventure.FrontEnd
         {
             actions.RemoveAllBindingOverrides();
             ShowPage(page);
-            status.text = "已載入全部預設按鍵。按「套用」儲存，滑鼠設定保持不變。";
+            status.text = "草稿已載入預設按鍵。按「套用」儲存，滑鼠草稿保持原值。";
+        }
+
+        void RestorePlayerControls()
+        {
+            if (!service || service != PlayerInputService.Instance) return;
+            service.RestoreDefaults();
+            PlayerViewPreference.Mode = PlayerViewMode.FirstPerson;
+            float restoredSensitivity = service.Keybindings.Settings.mouseSensitivity;
+            SDGGameSettingsRuntimeV1.ApplyControls(restoredSensitivity, appliedInvert);
+            owner.SyncControls(restoredSensitivity, appliedInvert);
+            Destroy(actions);
+            draft = service.Keybindings.CreateDraft(out actions);
+            sensitivity.SetValueWithoutNotify(restoredSensitivity);
+            Invert(appliedInvert);
+            if (page >= 0) ShowPage(page);
+            RenderSettings();
+            status.text = "已恢復預設按鍵、靈敏度、控制模式與第一人稱視角。";
         }
 
         void Listen(Button button, string map, string action, int index)
@@ -200,6 +247,7 @@ namespace SDGAdventure.FrontEnd
             foreach (var row in rows) row.SetActive(false);
             keys.Clear();
             int line = 0;
+            float top = 309;
             foreach (var row in bindings)
             {
                 if (row.page != page) continue;
@@ -210,58 +258,77 @@ namespace SDGAdventure.FrontEnd
                 labels[1].text = row.english;
                 labels[2].text = row.description;
                 var icon = root.transform.Find("Art").GetComponent<Image>();
-                icon.enabled = row.action == "Sprint" || row.action == "Crouch" || row.action == "Reload";
+                icon.enabled = row.art != null;
                 if (icon.enabled) icon.sprite = Art(row.art);
                 root.transform.Find("Symbol").GetComponent<SDGControlsGlyph>().Set(icon.enabled ? "" : row.action);
                 string map = row.action == "Pause" ? "Global" : "Gameplay";
                 var action = actions.FindAction(map + "/" + row.action, true);
                 var buttons = root.GetComponentsInChildren<Button>(true);
                 int count = row.action == "Move" ? 4 : 1;
-                string[] names = new string[count];
-                float width = 0;
+                var widths = new float[count];
+                float total = 0;
                 for (int j = 0; j < count; j++)
                 {
-                    names[j] = Caption(action.bindings[count == 4 ? movementOrder[j] : 0]);
-                    width += KeyWidth(names[j]);
+                    int index = count == 4 ? movementOrder[j] : 0;
+                    var key = buttons[j].GetComponent<SDGSettingsButtonImage>();
+                    key.caption.text = Caption(action.bindings[index]);
+                    bool mouseBinding = action.bindings[index].effectivePath?.StartsWith("<Mouse>/") == true;
+                    SetMouseIcon(key, mouseBinding);
+                    widths[j] = MeasureKey(key.caption) + (mouseBinding ? 26 : 0);
+                    total += widths[j];
                 }
-                bool split = width + (count - 1) * 8 > 242;
-                // Give long movement keys the full row instead of clipping the
-                // second line or hiding a direction behind an abbreviation.
-                root.transform.Find("Divider").gameObject.SetActive(!split);
-                if (split)
-                {
-                    labels[1].text = "前 左 後 右";
-                    labels[2].text = "";
-                }
-                float left = 426 - (width + (count - 1) * 8) / 2;
+
+                bool wrap = count == 4 && total + 24 > 242;
+                float height = wrap ? 80 : 46;
+                LayoutRow((RectTransform)root.transform, labels, top, height, wrap);
+                top += height;
+                float left = 426 - (total + (count - 1) * 8) / 2;
                 for (int j = 0; j < buttons.Length; j++)
                 {
                     var button = buttons[j];
+                    var face = button.GetComponent<SDGSettingsButtonImage>();
                     button.gameObject.SetActive(j < count);
                     if (j >= count) continue;
                     int index = count == 4 ? movementOrder[j] : 0;
-                    float w = KeyWidth(names[j]);
-                    var rect = (RectTransform)button.transform;
-                    float x = split ? 310 + j * 166 : left;
-                    if (split) w = 158;
-                    Place(rect, x, 6, w, 33);
-                    var text = button.GetComponentInChildren<Text>();
-                    Place(text.rectTransform, 0, 0, w*2, 66);
-                    text.text = split ? Compact(names[j]) : names[j];
+                    float w = widths[j];
+                    float x = left;
+                    float y = 6;
+                    if (wrap)
+                    {
+                        // Read across each pair in the same order as the direction legend.
+                        w = 204;
+                        x = 230 + (j % 2) * 212;
+                        y = 5 + (j / 2) * 37;
+                    }
+                    face.normal = Art(w > 100 ? "08_Back_Reset_Button" : "06_Keycap");
+                    face.selected = Art(w > 135 ? "05_Apply" : "03_Hold_Selected");
+                    face.sprite = EventSystem.current && EventSystem.current.currentSelectedGameObject == button.gameObject
+                        ? face.selected : face.normal;
+                    Place((RectTransform)button.transform, x, y, w, 33);
+                    float inset = face.icon.enabled ? 26 : 0;
+                    Place(face.caption.rectTransform, inset, 0, (w - inset) * 2, 66);
                     button.name = row.action + index;
                     button.onClick.RemoveAllListeners();
-                    button.onClick.AddListener(() => Listen(button, map, row.action, index));
+                    button.onClick.AddListener(() => { if (focus.CanActivate) Listen(button, map, row.action, index); });
                     SDGAdventure.SharedAudio.SharedAudioManager.BindButton(button);
                     left += w + 8;
                     keys.Add(button);
                 }
             }
+            ResizeTable(top);
             pageLabel.text = (page + 1) + " / 3";
             Navigate();
         }
 
-        static float KeyWidth(string name) => Mathf.Clamp(name.Length * 12 + 24, 38, 222);
-        static string Compact(string name) => name.Replace("Numpad", "Num ").Replace("PrintScreen", "PrtSc")
-            .Replace("ContextMenu", "Menu").Replace("RightWindows", "Right Win").Replace("LeftWindows", "Left Win");
+        static float MeasureKey(Text caption)
+        {
+            // Include the bold hover face, even if a different row currently owns focus.
+            var settings = caption.GetGenerationSettings(Vector2.zero);
+            settings.fontStyle = FontStyle.Bold;
+            // Measure in layout units so the parent Canvas cannot change key widths.
+            settings.scaleFactor = 1f;
+            float width = caption.cachedTextGeneratorForLayout.GetPreferredWidth(caption.text, settings);
+            return Mathf.Max(34, Mathf.Ceil(width * .5f) + 18);
+        }
     }
 }

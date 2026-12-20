@@ -6,6 +6,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using TMPro;
 using SDGAdventure.SharedAudio;
+using SDGAdventure.SharedPlayer;
 
 namespace SDGAdventure.FrontEnd
 {
@@ -65,6 +66,7 @@ namespace SDGAdventure.FrontEnd
             activeOwner = GetOwnerId();
             SyncOwnerAutoSave();
             SharedAudioSettings.Changed += OnAudioChanged;
+            PlayerPauseMenu.SensitivitySaved += OnPauseSensitivitySaved;
             Apply(Load(), false);
             SceneManager.sceneLoaded += OnSceneLoaded;
         }
@@ -73,6 +75,7 @@ namespace SDGAdventure.FrontEnd
             if (instance != this) return;
             SceneManager.sceneLoaded -= OnSceneLoaded;
             SharedAudioSettings.Changed -= OnAudioChanged;
+            PlayerPauseMenu.SensitivitySaved -= OnPauseSensitivitySaved;
             instance = null;
         }
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -121,7 +124,7 @@ namespace SDGAdventure.FrontEnd
             s.width = PlayerPrefs.GetInt(P + "Width", 0);
             s.height = PlayerPrefs.GetInt(P + "Height", 0);
             s.quality = PlayerPrefs.GetInt(P + "Quality", QualitySettings.GetQualityLevel());
-            s.sensitivity = Mathf.Clamp(PlayerPrefs.GetFloat(P + "Sensitivity", 2f), .1f, 10f);
+            s.sensitivity = ReadSensitivity();
             s.invertY = PlayerPrefs.GetInt(P + "InvertY", 0) != 0;
             s.autoSave = ReadOwnerAutoSave();
             return s;
@@ -141,6 +144,22 @@ namespace SDGAdventure.FrontEnd
             PlayerPrefs.Save();
             Apply(s, true);
         }
+        static float ReadSensitivity()
+        {
+            // Older installations may only have the shared player settings.
+            if (!PlayerPrefs.HasKey(P + "Sensitivity") && PlayerInputService.Instance &&
+                PlayerInputService.Instance.Keybindings != null)
+                return PlayerInputService.Instance.Keybindings.Settings.mouseSensitivity;
+            return Mathf.Clamp(PlayerPrefs.GetFloat(P + "Sensitivity", 2f), .1f, 10f);
+        }
+
+        void OnPauseSensitivitySaved(float sensitivity)
+        {
+            current.sensitivity = sensitivity;
+            PlayerPrefs.SetFloat(P + "Sensitivity", sensitivity);
+            PlayerPrefs.Save();
+        }
+
         internal static void ApplyControls(float sensitivity, bool invertY)
         {
             if (current == null) current = Load();
@@ -268,13 +287,16 @@ namespace SDGAdventure.FrontEnd
             if (current == null) return;
             // Existing shared FPS input saves sensitivity in its own settings store.
             var input = SDGAdventure.SharedPlayer.PlayerInputService.Instance;
+            // The input service and settings runtime can initialize in either order.
+            if (!PlayerPrefs.HasKey(P + "Sensitivity") && input && input.Keybindings != null)
+                current.sensitivity = ReadSensitivity();
             if (input != null && input.Keybindings != null &&
                 Mathf.Abs(input.Keybindings.Settings.mouseSensitivity - current.sensitivity) > .01f)
             {
                 input.SetMouseSensitivity(current.sensitivity);
             }
             // Legacy mouse-look scripts in C3/Level04 are still supported.
-            MonoBehaviour[] behaviours = FindObjectsOfType<MonoBehaviour>(true);
+            MonoBehaviour[] behaviours = FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.InstanceID);
             foreach (MonoBehaviour mb in behaviours)
             {
                 if (mb == null || !mb.gameObject.scene.IsValid()) continue;
