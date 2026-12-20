@@ -25,7 +25,6 @@ namespace SDGAdventure.FrontEnd
         [SerializeField] private RectTransform settingsBrand;
 
         private PlayerPauseMenu owner;
-        private Image factory;
         private RectTransform settingsHost;
         private SDGControlsR1 settingsView;
         private CanvasGroup main, dialog;
@@ -188,7 +187,6 @@ namespace SDGAdventure.FrontEnd
         private void Build()
         {
             var photo = Full(transform, "Factory", Color.white);
-            factory = photo;
             photo.sprite = Background;
             photo.rectTransform.pivot = Vector2.one * .5f;
             var fit = photo.gameObject.AddComponent<AspectRatioFitter>();
@@ -306,7 +304,6 @@ namespace SDGAdventure.FrontEnd
         private void ShowMain()
         {
             if (settingsHost) settingsHost.gameObject.SetActive(false);
-            factory.gameObject.SetActive(true);
             main.gameObject.SetActive(true);
             ResetPageFocus();
             CloseSwitch();
@@ -331,7 +328,6 @@ namespace SDGAdventure.FrontEnd
             ResetPageFocus();
             main.gameObject.SetActive(false);
             dialog.gameObject.SetActive(false);
-            factory.gameObject.SetActive(false);
             settingsHost.SetAsLastSibling();
             settingsHost.gameObject.SetActive(true);
             return true;

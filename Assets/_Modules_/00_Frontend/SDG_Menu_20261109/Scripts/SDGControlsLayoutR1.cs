@@ -172,8 +172,8 @@ namespace SDGAdventure.FrontEnd
         void Build()
         {
             gameObject.layer = transform.parent.gameObject.layer;
-            Picture(transform, null, -3000, -2000, 8000, 5000, Color.black).raycastTarget = true;
-            Picture(transform, "Background", 0, 0, 1672, 941, new Color(.82f,.82f,.82f));
+            // Keep modal input blocking while the host supplies the visible background.
+            Picture(transform, null, -3000, -2000, 8000, 5000, Color.clear).raycastTarget = true;
             Picture(transform, null, 0, 0, 405, 941, new Color(.025f,.025f,.025f,.94f));
             for (int i = 0; i < 16; i++)
                 Picture(transform, null, 405 + i * 3, 0, 3, 941, new Color(.025f,.025f,.025f,.94f * (16 - i) / 16));

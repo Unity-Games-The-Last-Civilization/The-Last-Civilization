@@ -21,6 +21,7 @@ namespace SDGAdventure.FrontEnd
         private Transform menu;
         private Button template;
         private Transform mainContent;
+        private SDGMainMenuVideoBackground videoBackground;
         private readonly List<SDGMenuButtonR2> mainActions = new List<SDGMenuButtonR2>();
         private SDGFrontendPageFocus mainFocus;
         private Vector2? lastPointerPosition;
@@ -104,8 +105,10 @@ namespace SDGAdventure.FrontEnd
                 if (original != null) original.gameObject.SetActive(false);
             }
 
-            mainContent = menu.Find("Main Menu R2/Content");
+            Transform mainMenu = menu.Find("Main Menu R2");
+            mainContent = mainMenu ? mainMenu.Find("Content") : null;
             if (mainContent == null) throw new InvalidOperationException("Main Menu R2 prefab missing");
+            videoBackground = mainMenu.GetComponent<SDGMainMenuVideoBackground>();
             progress = mainContent.Find("Progress").GetComponent<Text>();
             mainFocus = mainContent.gameObject.AddComponent<SDGFrontendPageFocus>();
             BindAction("Start", OpenStart);
@@ -866,21 +869,19 @@ namespace SDGAdventure.FrontEnd
             bool credits = frontEnd.creditsDialog.activeSelf;
             bool levels = frontEnd.levelsDialog != null && frontEnd.levelsDialog.activeSelf;
             bool normalMenu = IsMainPageVisible();
+            if (videoBackground) videoBackground.enabled = normalMenu || settings;
             if (mainContent.gameObject.activeSelf != normalMenu)
             {
                 mainContent.gameObject.SetActive(normalMenu);
                 if (normalMenu) RefreshMainProgress();
             }
             UpdateMenuNavigation(normalMenu);
-            bool showShade = settings || credits || levels;
+            // The shared settings view draws its own gradient over the host background.
+            bool showShade = credits || levels || (settings && !(frontEnd.controls && frontEnd.controls.isActiveAndEnabled));
             if (shade != null && shade.activeSelf != showShade) shade.SetActive(showShade);
-            if (showShade)
-            {
-                // Ensure legacy modal draws above the dim background and all main menu controls.
-                shade.transform.SetAsLastSibling();
-                GameObject active = settings ? frontEnd.settingsDialog : credits ? frontEnd.creditsDialog : frontEnd.levelsDialog;
-                if (active != null) active.transform.SetAsLastSibling();
-            }
+            if (showShade) shade.transform.SetAsLastSibling();
+            GameObject active = settings ? frontEnd.settingsDialog : credits ? frontEnd.creditsDialog : levels ? frontEnd.levelsDialog : null;
+            if (active != null) active.transform.SetAsLastSibling();
             if (settings) RefreshSettingsInfo();
         }
     }
