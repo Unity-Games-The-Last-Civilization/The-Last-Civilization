@@ -207,7 +207,9 @@ namespace SDGAdventure.FrontEnd
             Debug.Log("[SDG Menu R2] Main menu shown; version overlay V2.6.2 added.");
         }
 
-        public void StartNewGame() => LoadLevel(0, true);
+        public void StartNewGame() => StartNewGame(ShowStatus);
+
+        internal void StartNewGame(Action<string> showError) => LoadLevel(0, true, showError);
 
         public void ContinueGame()
         {
@@ -263,6 +265,8 @@ namespace SDGAdventure.FrontEnd
         public void LaunchLevel02() { LoadLevel(1); }
         public void LaunchLevel03() { LoadLevel(2); }
         public void LaunchLevel04() { LoadLevel(3); }
+
+        internal void SelectLevel(int index, Action<string> showError) => LoadLevel(index, showError: showError);
 
         private GameObject overwrite;
         private SDGLoadButtonR1 yes, no;
@@ -336,12 +340,13 @@ namespace SDGAdventure.FrontEnd
             focus.ResetPage();
         }
 
-        private void LoadLevel(int index, bool newGame = false)
+        private void LoadLevel(int index, bool newGame = false, Action<string> showError = null)
         {
+            showError ??= ShowStatus;
             if (levelScenePaths == null || index < 0 || index >= levelScenePaths.Length
                 || string.IsNullOrEmpty(levelScenePaths[index]))
             {
-                ShowStatus("此關卡尚未連結場景，請先設定關卡路徑");
+                showError("此關卡尚未連結場景，請先設定關卡路徑");
                 return;
             }
             string path = levelScenePaths[index].Replace('\\', '/').Trim();
@@ -353,7 +358,7 @@ namespace SDGAdventure.FrontEnd
                 if (!SDGSaveProgressRuntimeV1.StartFresh(path, newGame, consent, out string error))
                 {
                     if (ConfirmingLaunch) LaunchError(error);
-                    else ShowStatus(error);
+                    else showError(error);
                 }
                 else if (ConfirmingLaunch)
                 {

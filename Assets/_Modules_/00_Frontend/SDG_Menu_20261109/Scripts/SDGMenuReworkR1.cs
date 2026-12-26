@@ -24,13 +24,17 @@ namespace SDGAdventure.FrontEnd
         private SDGMainMenuVideoBackground videoBackground;
         private readonly List<SDGMenuButtonR2> mainActions = new List<SDGMenuButtonR2>();
         private SDGFrontendPageFocus mainFocus;
+        private SDGFrontendPageFocus startFocus, levelsFocus;
+        private SDGMenuButtonR2[] startActions, levelActions;
+        private bool resumeStartAfterConfirmation;
+        private Text startStatus, levelStatus;
         private Vector2? lastPointerPosition;
         private Text progress;
         private bool SaveOpen => savePopup && savePopup.activeSelf;
         private GameObject startPopup, savePopup, playerPopup, ownerPopup, playerPanel, oldSavePanel;
         private GameObject shade, circle;
         private RectTransform playerSurface;
-        private TMP_Text playerStatus, playerHeading, playerSummaryName, playerSummaryStats, startStatus, ownerPageText, ownerStatus;
+        private TMP_Text playerStatus, playerHeading, playerSummaryName, playerSummaryStats, ownerPageText, ownerStatus;
         private Button[] owners = new Button[4];
         private Button[] deleteOwners = new Button[4];
         private TMP_Text[] ownerNames = new TMP_Text[4];
@@ -113,7 +117,7 @@ namespace SDGAdventure.FrontEnd
             mainFocus = mainContent.gameObject.AddComponent<SDGFrontendPageFocus>();
             BindAction("Start", OpenStart);
             BindAction("Load", OpenSave);
-            BindAction("Levels", frontEnd.OpenLevelSelection);
+            BindAction("Levels", OpenLevels);
             BindAction("Settings", OpenSettings);
             BindAction("Credits", OpenCredits);
             BindAction("Quit", frontEnd.QuitGame);
@@ -130,6 +134,7 @@ namespace SDGAdventure.FrontEnd
             shade.SetActive(false);
 
             BuildStartPopup();
+            BuildLevelsPopup();
             BuildPlayerPopup();
             BuildOwnerPopup();
             InstallSettingsPanel();
@@ -349,14 +354,146 @@ namespace SDGAdventure.FrontEnd
 
         private void BuildStartPopup()
         {
-            RectTransform p;
-            startPopup = Overlay("Start submenu", out p, new Vector2(720, 620));
-            Label(p, "Heading", "開始遊戲", new Vector2(0, 235), new Vector2(630, 65), 39);
-            ActionButton(p, "繼續遊戲", new Vector2(0, 120), new Vector2(560, 87), ContinueLatest);
-            ActionButton(p, "選擇關卡", new Vector2(0, 6), new Vector2(560, 87), () => { startPopup.SetActive(false); frontEnd.OpenLevelSelection(); });
-            ActionButton(p, "存檔／讀檔", new Vector2(0, -108), new Vector2(560, 87), OpenSave);
-            startStatus = Label(p, "Status", "", new Vector2(0, -180), new Vector2(630, 46), 23);
-            ActionButton(p, "返回主選單", new Vector2(0, -245), new Vector2(335, 66), () => startPopup.SetActive(false));
+            startPopup = BuildIndustrialDialog("SDG R1.3 Start submenu", "開始遊戲", new Vector2(748, 536),
+                out var panel, out startFocus);
+            startActions = new[]
+            {
+                DialogAction(panel, startFocus, "Continue", "繼續遊戲", 57, new Vector2(630, 88), ContinueLatest),
+                DialogAction(panel, startFocus, "New Game", "新建遊戲", -62, new Vector2(630, 88), StartNewGame),
+                DialogBack(panel, startFocus, -194, () => startPopup.SetActive(false))
+            };
+            startStatus = DialogLabel(panel, "Status", "", new Vector2(0, -136), new Vector2(630, 56), 22);
+            LinkDialogActions(startActions);
+        }
+
+        private void BuildLevelsPopup()
+        {
+            if (!frontEnd.levelsDialog) return;
+            frontEnd.levelsDialog.SetActive(false);
+            frontEnd.levelsDialog = BuildIndustrialDialog("SDG Level Selection R1", "關卡選擇", new Vector2(748, 728),
+                out var panel, out levelsFocus);
+            levelActions = new SDGMenuButtonR2[5];
+            for (int i = 0; i < levelActions.Length - 1; i++)
+            {
+                int index = i;
+                levelActions[i] = DialogAction(panel, levelsFocus, $"Level {i + 1}", $"第 {i + 1} 關",
+                    164 - i * 104, new Vector2(630, 88), () =>
+                    {
+                        levelStatus.text = string.Empty;
+                        frontEnd.SelectLevel(index, message => levelStatus.text = message);
+                    });
+            }
+            levelActions[4] = DialogBack(panel, levelsFocus, -300, frontEnd.CloseDialogs);
+            levelStatus = DialogLabel(panel, "Status", "", new Vector2(0, -222), new Vector2(630, 56), 22);
+            LinkDialogActions(levelActions);
+        }
+
+        private GameObject BuildIndustrialDialog(string name, string title, Vector2 size,
+            out RectTransform panel, out SDGFrontendPageFocus focus)
+        {
+            var overlay = Rect(menu, name, Vector2.zero, Vector2.zero);
+            overlay.gameObject.SetActive(false);
+            overlay.anchorMin = Vector2.zero;
+            overlay.anchorMax = Vector2.one;
+            overlay.offsetMin = overlay.offsetMax = Vector2.zero;
+            overlay.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, .48f);
+            focus = overlay.gameObject.AddComponent<SDGFrontendPageFocus>();
+
+            panel = Rect(overlay, "Dialog content", Vector2.zero, size);
+            var background = panel.gameObject.AddComponent<Image>();
+            background.color = new Color32(12, 11, 10, 250);
+            background.raycastTarget = false;
+            var frame = Rect(panel, "Panel frame", Vector2.zero, panel.sizeDelta).gameObject.AddComponent<Image>();
+            frame.sprite = Resources.Load<Sprite>("ControlsR1/Final_Section_Frame");
+            frame.type = Image.Type.Sliced;
+            frame.pixelsPerUnitMultiplier = .5f;
+            frame.fillCenter = false;
+            frame.color = new Color32(145, 142, 135, 255);
+            frame.raycastTarget = false;
+
+            float top = size.y * .5f;
+            DialogLabel(panel, "Heading", title, new Vector2(0, top - 73), new Vector2(620, 70), 48);
+            var rule = Rect(panel, "Heading rule", new Vector2(0, top - 119), new Vector2(444, 3))
+                .gameObject.AddComponent<Image>();
+            rule.color = new Color32(194, 146, 53, 255);
+            rule.raycastTarget = false;
+            return overlay.gameObject;
+        }
+
+        private static void LinkDialogActions(SDGMenuButtonR2[] actions)
+        {
+            for (int i = 0; i < actions.Length; i++)
+            {
+                var previous = actions[(i + actions.Length - 1) % actions.Length];
+                var next = actions[(i + 1) % actions.Length];
+                actions[i].navigation = new Navigation
+                {
+                    mode = Navigation.Mode.Explicit, selectOnUp = previous, selectOnDown = next,
+                    selectOnLeft = previous, selectOnRight = next
+                };
+            }
+        }
+
+        private Text DialogLabel(Transform parent, string name, string caption, Vector2 position, Vector2 size, int fontSize)
+        {
+            // Match the settings UI's 2x glyph rasterization for CJK at 720p.
+            var rect = Rect(parent, name, position, size * 2f);
+            rect.localScale = new Vector3(.5f, .5f, 1f);
+            var label = rect.gameObject.AddComponent<Text>();
+            label.font = progress.font;
+            label.fontSize = fontSize * 2;
+            label.text = caption;
+            label.alignment = TextAnchor.MiddleCenter;
+            label.color = new Color32(218, 216, 213, 255);
+            label.supportRichText = false;
+            label.raycastTarget = false;
+            return label;
+        }
+
+        private SDGMenuButtonR2 DialogBack(Transform panel, SDGFrontendPageFocus focus, float y, Action action)
+        {
+            return DialogAction(panel, focus, "Back", "BACK 返回", y, new Vector2(320, 56), action,
+                Resources.Load<Sprite>("ControlsR1/19_Back_Arrow"));
+        }
+
+        private SDGMenuButtonR2 DialogAction(Transform panel, SDGFrontendPageFocus focus, string name, string caption, float y,
+            Vector2 size, Action action, Sprite glyph = null)
+        {
+            var root = Rect(panel, name, new Vector2(0, y), size);
+            var face = root.gameObject.AddComponent<SDGSettingsButtonImage>();
+            face.normal = Resources.Load<Sprite>("ControlsR1/08_Back_Reset_Button");
+            face.selected = mainContent.Find("Settings").GetComponent<SDGMenuButtonR2>().image.sprite;
+            face.type = Image.Type.Sliced;
+            face.color = Color.clear;
+            face.caption = DialogLabel(root, "Caption", caption, glyph ? new Vector2(22, 0) : Vector2.zero,
+                new Vector2(size.x - (glyph ? 64 : 28), size.y), glyph ? 27 : 35);
+            face.icon = Rect(root, "Icon", new Vector2(-82, 0), new Vector2(22, 22))
+                .gameObject.AddComponent<Image>();
+            face.icon.sprite = glyph;
+            face.icon.preserveAspect = true;
+            face.icon.raycastTarget = false;
+            face.icon.enabled = glyph;
+            var button = root.gameObject.AddComponent<SDGMenuButtonR2>();
+            face.button = button;
+            button.targetGraphic = face;
+            button.onClick.AddListener(() => { if (focus.CanActivate) action(); });
+            SDGAdventure.SharedAudio.SharedAudioManager.BindButton(button);
+            return button;
+        }
+
+        private static void UpdateDialogFocus(SDGFrontendPageFocus focus, SDGMenuButtonR2[] actions)
+        {
+            var system = EventSystem.current;
+            if (!system) return;
+#if ENABLE_INPUT_SYSTEM
+            if (focus.PointerTookOver() && system.currentSelectedGameObject &&
+                Mouse.current != null &&
+                !RectTransformUtility.RectangleContainsScreenPoint(
+                    (RectTransform)system.currentSelectedGameObject.transform, Mouse.current.position.ReadValue()))
+                system.SetSelectedGameObject(null);
+#endif
+            if (focus.ReadNavigation(out bool backwards) && !system.currentSelectedGameObject)
+                actions[backwards ? actions.Length - 1 : 0].Select();
         }
 
         private void BuildPlayerPopup()
@@ -542,11 +679,20 @@ namespace SDGAdventure.FrontEnd
             int newest = SDGSaveProgressRuntimeV1.NewestSlot();
             if (newest < 0)
             {
-                if (startStatus != null) startStatus.text = "目前玩家尚無有效存檔；請選擇關卡開始";
+                startStatus.text = "目前玩家尚無有效存檔。請選擇「新建遊戲」。";
                 return;
             }
-            if (!SDGSaveProgressRuntimeV1.TryLoad(newest, out string result) && startStatus != null)
+            if (!SDGSaveProgressRuntimeV1.TryLoad(newest, out string result))
                 startStatus.text = result;
+        }
+
+        private void StartNewGame()
+        {
+            startStatus.text = string.Empty;
+            frontEnd.StartNewGame(message => startStatus.text = message);
+            if (!frontEnd.ConfirmingLaunch) return;
+            resumeStartAfterConfirmation = true;
+            startPopup.SetActive(false);
         }
 
         private void OpenStart()
@@ -556,6 +702,12 @@ namespace SDGAdventure.FrontEnd
             startPopup.SetActive(true);
             startPopup.transform.SetAsLastSibling();
             if (startStatus != null) startStatus.text = "";
+        }
+
+        private void OpenLevels()
+        {
+            if (levelStatus) levelStatus.text = string.Empty;
+            frontEnd.OpenLevelSelection();
         }
 
         private void OpenSave()
@@ -828,7 +980,7 @@ namespace SDGAdventure.FrontEnd
             float width = Screen.width / factor;
             float height = Screen.height / factor;
             if (frontEnd.settingsDialog != null) FitToViewport(frontEnd.settingsDialog.transform as RectTransform, width, height);
-            foreach (GameObject popup in new[] { startPopup, playerPopup, ownerPopup })
+            foreach (GameObject popup in new[] { startPopup, playerPopup, ownerPopup, frontEnd.levelsDialog })
             {
                 if (popup == null) continue;
                 Transform content = popup.transform.Find("Dialog content");
@@ -845,6 +997,7 @@ namespace SDGAdventure.FrontEnd
             // if a custom dialog was interrupted by the legacy Escape handler.
             if (!frontEnd.mainMenuScreen.activeSelf)
             {
+                resumeStartAfterConfirmation = false;
                 // Base controller also handles Escape. If it switched to the start screen
                 // while our modal was visible, restore the menu instead of losing modal state.
                 if (Esc() && (startPopup.activeSelf || SaveOpen || playerPopup.activeSelf || ownerPopup.activeSelf))
@@ -858,16 +1011,25 @@ namespace SDGAdventure.FrontEnd
                     ClosePopups(false);
                 return;
             }
-            if (Esc())
+            bool returningToStart = resumeStartAfterConfirmation && !frontEnd.ConfirmingLaunch;
+            if (returningToStart)
+            {
+                resumeStartAfterConfirmation = false;
+                startPopup.transform.SetAsLastSibling();
+                startPopup.SetActive(true);
+            }
+            else if (Esc() && !frontEnd.ConfirmingLaunch)
             {
                 if (playerPopup.activeSelf) CancelNewPlayer();
                 else if (ownerPopup.activeSelf) CloseOwnerPopup();
                 else if (SaveOpen) savePopup.GetComponent<SDGLoadGameR1>().Back();
                 else if (startPopup.activeSelf) startPopup.SetActive(false);
             }
+            if (startPopup.activeSelf) UpdateDialogFocus(startFocus, startActions);
             bool settings = frontEnd.settingsDialog.activeSelf;
             bool credits = frontEnd.creditsDialog.activeSelf;
             bool levels = frontEnd.levelsDialog != null && frontEnd.levelsDialog.activeSelf;
+            if (levels) UpdateDialogFocus(levelsFocus, levelActions);
             bool normalMenu = IsMainPageVisible();
             if (videoBackground) videoBackground.enabled = normalMenu || settings;
             if (mainContent.gameObject.activeSelf != normalMenu)
@@ -877,7 +1039,7 @@ namespace SDGAdventure.FrontEnd
             }
             UpdateMenuNavigation(normalMenu);
             // The shared settings view draws its own gradient over the host background.
-            bool showShade = credits || levels || (settings && !(frontEnd.controls && frontEnd.controls.isActiveAndEnabled));
+            bool showShade = credits || (settings && !(frontEnd.controls && frontEnd.controls.isActiveAndEnabled));
             if (shade != null && shade.activeSelf != showShade) shade.SetActive(showShade);
             if (showShade) shade.transform.SetAsLastSibling();
             GameObject active = settings ? frontEnd.settingsDialog : credits ? frontEnd.creditsDialog : levels ? frontEnd.levelsDialog : null;
