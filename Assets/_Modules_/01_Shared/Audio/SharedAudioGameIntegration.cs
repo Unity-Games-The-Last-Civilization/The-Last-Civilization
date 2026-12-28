@@ -12,6 +12,7 @@ namespace SDGAdventure.SharedAudio
     [DisallowMultipleComponent]
     public sealed class SharedAudioGameIntegration : MonoBehaviour
     {
+        const string AlternateMenuCue = "The_Last_Civilization_MainMenu_BGM_02_Loop";
         static readonly Dictionary<string, AudioClip> levelMusic = new Dictionary<string, AudioClip>();
         readonly HashSet<Button> boundButtons = new HashSet<Button>();
         readonly HashSet<PlayerTaskJournal> observedJournals = new HashSet<PlayerTaskJournal>();
@@ -63,13 +64,28 @@ namespace SDGAdventure.SharedAudio
         {
             var manager = SharedAudioManager.Instance;
             if (!manager) return;
-            if (scene.path == OfficialFrontEndSession.ScenePath || scene.path == ModuleCoordinator.SelectionScenePath)
+            if (scene.path == OfficialFrontEndSession.ScenePath)
+                manager.PlayMusic(MenuMusicClip(manager, SDGGameSettingsRuntimeV1.LoadMenuMusicSelection()));
+            else if (scene.path == ModuleCoordinator.SelectionScenePath)
                 manager.PlayTheme();
             else
             {
                 levelMusic.TryGetValue(scene.path, out var clip);
                 manager.PlayMusic(clip);
             }
+        }
+
+        internal static void PreviewMenuMusic(bool alternate)
+        {
+            var manager = SharedAudioManager.Instance;
+            if (manager && SceneManager.GetActiveScene().path == OfficialFrontEndSession.ScenePath)
+                manager.FadeToMenuMusic(MenuMusicClip(manager, alternate));
+        }
+
+        static AudioClip MenuMusicClip(SharedAudioManager manager, bool alternate)
+        {
+            var clip = alternate ? manager.LoadCue(AlternateMenuCue) : null;
+            return clip ? clip : manager.LoadCue(SharedAudioCue.Theme);
         }
 
         void SceneChanged(Scene oldScene, Scene newScene) => ApplySceneMusic(newScene);

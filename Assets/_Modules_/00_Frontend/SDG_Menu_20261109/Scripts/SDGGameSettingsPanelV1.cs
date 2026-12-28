@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using SDGAdventure.SharedAudio;
+using SDGAdventure.SharedPlayer;
 
 namespace SDGAdventure.FrontEnd
 {
@@ -35,6 +36,7 @@ namespace SDGAdventure.FrontEnd
         }
 
         internal SDGSettingsDataV1 Draft => draft;
+        internal bool CanSelectMenuMusic => gameObject.scene.path == OfficialFrontEndSession.ScenePath;
         internal string ResolutionCaption => resolutions.Count == 0 ? "目前解析度" :
             resolutions[resolutionIndex].x + " × " + resolutions[resolutionIndex].y;
         internal string QualityCaption => QualitySettings.names.Length == 0 ? "預設" :
@@ -134,6 +136,11 @@ namespace SDGAdventure.FrontEnd
             Render();
         }
 
+        internal void PreviewMenuMusic()
+        {
+            if (CanSelectMenuMusic) SharedAudioGameIntegration.PreviewMenuMusic(draft.useAlternateMenuMusic);
+        }
+
         void OnEnable()
         {
             draft = SDGGameSettingsRuntimeV1.Load();
@@ -150,7 +157,12 @@ namespace SDGAdventure.FrontEnd
 
         void OnDisable()
         {
-            if (draft != null) SharedAudioSettings.Preview(SharedAudioSettings.Load());
+            if (draft == null) return;
+            SharedAudioSettings.Preview(SharedAudioSettings.Load());
+            if (!CanSelectMenuMusic) return;
+            bool savedMenuMusic = SDGGameSettingsRuntimeV1.LoadMenuMusicSelection();
+            if (draft.useAlternateMenuMusic != savedMenuMusic)
+                SharedAudioGameIntegration.PreviewMenuMusic(savedMenuMusic);
         }
         void BuildResolutions()
         {
@@ -216,7 +228,7 @@ namespace SDGAdventure.FrontEnd
         }
         internal void Save()
         {
-            SDGGameSettingsRuntimeV1.SaveAndApply(draft);
+            SDGGameSettingsRuntimeV1.SaveAndApply(draft, CanSelectMenuMusic);
             // Runtime keeps the instance passed to Apply. Subsequent edits need a separate draft.
             draft = SDGGameSettingsRuntimeV1.Load();
             BuildResolutions();
@@ -225,13 +237,18 @@ namespace SDGAdventure.FrontEnd
         }
         internal void Defaults()
         {
-            draft = new SDGSettingsDataV1();
+            bool previousMenuMusic = draft.useAlternateMenuMusic;
+            draft = new SDGSettingsDataV1
+            {
+                useAlternateMenuMusic = !CanSelectMenuMusic && previousMenuMusic
+            };
             draft.fullscreen = Screen.fullScreen;
             draft.quality = QualitySettings.GetQualityLevel();
             draft.width = Screen.width;
             draft.height = Screen.height;
             BuildResolutions();
             PreviewAudio();
+            if (previousMenuMusic != draft.useAlternateMenuMusic) PreviewMenuMusic();
             if (status != null) status.text = "已載入預設值，按「套用設定」才會儲存";
         }
     }

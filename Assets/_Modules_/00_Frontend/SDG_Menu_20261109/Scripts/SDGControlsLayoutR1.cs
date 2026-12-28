@@ -10,6 +10,7 @@ namespace SDGAdventure.FrontEnd
     {
         Font font;
         Text pageLabel;
+        Text menuMusicReading;
         static readonly Color gold = new Color32(245, 190, 60, 255);
         static readonly Color ink = new Color32(13, 13, 14, 227);
         static readonly Color line = new Color32(223, 220, 210, 105);
@@ -296,6 +297,8 @@ namespace SDGAdventure.FrontEnd
             volumes[3].SetValueWithoutNotify(d.effects);
             for (int j = 0; j < volumes.Length; j++)
                 volumeLabels[j].text = Mathf.RoundToInt(volumes[j].value * 100) + "%";
+            if (menuMusicReading)
+                menuMusicReading.text = d.useAlternateMenuMusic ? "新版 BGM" : "原版 BGM";
         }
 
         void ChangeVolume(int index, float volume)
@@ -345,9 +348,9 @@ namespace SDGAdventure.FrontEnd
                 SectionFrame("Setting Frame", 456, y, 975, 94, root);
                 Label(root, label, 499, y + 9, 300, 40, 24);
                 Label(root, english, 500, y + 47, 300, 32, 16);
-                bool audio = tab == 0;
-                return Label(root, "", audio ? 1310 : 900, y, audio ? 92 : 385, 94, 21, gold,
-                    audio ? TextAnchor.MiddleRight : TextAnchor.MiddleCenter);
+                bool volume = tab == 0 && index < volumes.Length;
+                return Label(root, "", volume ? 1310 : 900, y, volume ? 92 : 385, 94, 21, gold,
+                    volume ? TextAnchor.MiddleRight : TextAnchor.MiddleCenter);
             }
 
             var game = sections[3];
@@ -437,8 +440,25 @@ namespace SDGAdventure.FrontEnd
                 volumes[i] = slider;
                 volumeFocus[i] = slider.transform.GetChild(sliderFocus.transform.GetSiblingIndex()).GetComponent<Image>();
             }
-            Action(sections[0], "Restore Audio", 1091, 644, 340, 50, RestoreAudioDefaults)
+            if (owner.CanSelectMenuMusic)
+            {
+                menuMusicReading = SettingRow(0, volumes.Length, "主畫面音樂", "Menu Music");
+                menuMusicReading.name = "Menu Music Value";
+                var previousMusic = Action(sections[0], "Menu Music Previous", 800, 650, 58, 50, ChangeMenuMusic);
+                var nextMusic = Action(sections[0], "Menu Music Next", 1328, 650, 58, 50, ChangeMenuMusic);
+                SetIcon(previousMusic, "20_Chevron_Left", 21, 13, 16, 24);
+                SetIcon(nextMusic, "21_Chevron_Right", 21, 13, 16, 24);
+            }
+            Action(sections[0], "Restore Audio", 1091, owner.CanSelectMenuMusic ? 730 : 644, 340, 50, RestoreAudioDefaults)
                 .caption.text = "恢復預設音量  DEFAULT VOLUME";
+        }
+
+        void ChangeMenuMusic()
+        {
+            owner.Draft.useAlternateMenuMusic = !owner.Draft.useAlternateMenuMusic;
+            owner.PreviewMenuMusic();
+            RenderSettings();
+            status.text = "正在預聽主畫面音樂。按「套用」儲存，返回將還原已儲存的選擇。";
         }
 
         void RestoreAudioDefaults()
