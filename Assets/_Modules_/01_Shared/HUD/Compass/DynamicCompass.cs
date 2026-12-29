@@ -90,7 +90,7 @@ namespace SDGAdventure.Shared
                 if (host) compassPanel.anchoredPosition = Vector2.down * (Mathf.Max(0f, inset) / host.scaleFactor);
             }
 
-            bool hasSource = directionSource != null;
+            bool hasSource = directionSource != null && LevelUISettings.Current?.showDynamicCompass != false;
             if (compassPanel.gameObject.activeSelf != hasSource) compassPanel.gameObject.SetActive(hasSource);
             if (!hasSource) return;
 

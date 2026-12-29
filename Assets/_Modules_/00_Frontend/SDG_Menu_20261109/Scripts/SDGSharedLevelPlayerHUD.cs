@@ -135,6 +135,15 @@ namespace SDGAdventure.FrontEnd
             if (instance == this) instance = null;
         }
 
+        private void LateUpdate()
+        {
+            if (!holder) return;
+            var scene = SceneManager.GetActiveScene();
+            if (!IsPlayableLevel(scene)) return;
+            bool visible = SDGAdventure.SharedPlayer.LevelUISettings.For(scene)?.showPlayerHUD != false;
+            if (holder.activeSelf != visible) holder.SetActive(visible);
+        }
+
         private void UpdateVisibility(Scene scene)
         {
             bool isLevel = IsPlayableLevel(scene);
@@ -156,18 +165,11 @@ namespace SDGAdventure.FrontEnd
             EnsureHUD();
             if (holder == null) return;
 
-            // Reserve the existing top row for level hints (01), task header (03)
-            // or boss objective (04). Keep the original profile size and left inset.
-            string levelPath = scene.path.Replace('\\', '/');
-            float top = levelPath.Contains("/Level01/") ? 88f :
-                levelPath.Contains("/Level03/") ? 40f :
-                levelPath.Contains("/Level04/") ? 56f : 24f;
             var profileAnchor = (RectTransform)holder.transform;
-            bool hasStarMarker = levelPath.Contains("/Level02/");
-            // The star navigator can pin its world label 150 screen pixels from the top.
-            profileAnchor.anchoredPosition = new Vector2(24f, hasStarMarker ? 11f : -top);
-            profileAnchor.localScale = hasStarMarker ? new Vector3(.85f, .85f, 1f) : Vector3.one;
-            holder.SetActive(true);
+            // Align the visible frame, accounting for transparent padding in the artwork.
+            profileAnchor.anchoredPosition = new Vector2(16f, 10f);
+            profileAnchor.localScale = new Vector3(.88f, .88f, 1f);
+            holder.SetActive(SDGAdventure.SharedPlayer.LevelUISettings.For(scene)?.showPlayerHUD != false);
         }
 
         private static bool IsPlayableLevel(Scene scene)

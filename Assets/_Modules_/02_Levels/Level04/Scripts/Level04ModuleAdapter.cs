@@ -11,7 +11,7 @@ namespace SDGAdventure.Level04 {
   public const string ScenePath="Assets/_Modules_/02_Levels/Level04/Imported/Scenes/SampleScene.unity";
   public string ModuleId=>Id;
   private ModuleCoordinator coordinator;private BossHealth boss;private RecycleHouse house;private Level04RecycleController recycle;
-  private PlayerInputService input;private PlayerHudCanvas hud;private PlayerTaskJournal journal;private PlayerPauseMenu menu;private Level04PlayerHealth playerHealth;private Level04CombatHud combatHud;private bool completed,failed;private float previousTimeScale,startTime;private string lastStatus;
+  private PlayerInputService input;private PlayerHudCanvas hud;private PlayerTaskJournal journal;private PlayerPauseMenu menu;private Level04PlayerHealth playerHealth;private Level04CombatHud combatHud;private bool completed,failed;private float previousTimeScale,startTime;private int lastProgress = -1;private bool lastBossDefeated;
   [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterAssembliesLoaded)]
   private static void Register(){if(!ModuleRegistry.TryRegister(new ModuleDefinition(Id,"第四關",ScenePath,typeof(Level04ModuleAdapter)),out string error))Debug.LogError(error);}
   public bool Initialize(ModuleCoordinator owner){
@@ -32,18 +32,11 @@ namespace SDGAdventure.Level04 {
   }
   private Level04CompletionView completionView;
   private Level04FailureView failureView;
-  private RectTransform help, bossPanel;
-  private CanvasGroup helpVisibility;
+  private RectTransform bossPanel;
   private RectTransform TopPanel()
   {
-      // The experience HUD is built after adapter initialization.
-      if (!help)
-      {
-          help = GameObject.Find("SDG_Help_Overlay/HelpPanel")?.transform as RectTransform;
-          if (help) helpVisibility = help.GetComponentInParent<CanvasGroup>();
-      }
       if (!bossPanel) bossPanel = GameObject.Find("SDG_Boss_Top_Bar/BossPanel")?.transform as RectTransform;
-      return helpVisibility && helpVisibility.alpha > 0 && help.gameObject.activeInHierarchy ? help : bossPanel;
+      return bossPanel;
   }
 
   private bool CanComplete() => !failed && boss && boss.IsDead && house &&
@@ -88,10 +81,10 @@ namespace SDGAdventure.Level04 {
   }
   private void UpdateState(){
    if(!boss||!house||!recycle||!hud||!journal||!input)return;
-   bool inRecycle=recycle.RecycleMode;string key=input.Keybindings.BindingDisplay("Gameplay","Interact",0),drop=input.Keybindings.BindingDisplay("Gameplay","Drop",0);
-   string status=inRecycle?"資源回收："+house.CompletedQuestions+" / "+house.TotalQuestions+" 題\n"+(recycle.Carried?"攜帶中："+Level04RecycleController.ItemName(recycle.Carried.itemType)+" ×1　放下 ["+drop+"]":"瞄準回收物拾取 ["+key+"]")+"\n"+house.Feedback:"Boss 戰鬥：擊敗 Boss 後開始回收";
-   if(CanComplete()) status="資源回收：已完成全部問答。";
-   if(status==lastStatus)return;lastStatus=status;hud.SetStatus(status);journal.SetTasks(new[]{new PlayerTaskItem("level04_boss","擊敗 Boss",boss.IsDead?"Boss 已擊敗。":"使用武器擊敗 Boss。",boss.IsDead),new PlayerTaskItem("level04_recycle","資源循環",$"完成回收題目 {house.CompletedQuestions}/{house.TotalQuestions}。",house.CompletedQuestions==house.TotalQuestions)});
+   if(lastProgress==house.CompletedQuestions && lastBossDefeated==boss.IsDead)return;
+   lastProgress=house.CompletedQuestions;
+   lastBossDefeated=boss.IsDead;
+   journal.SetTasks(new[]{new PlayerTaskItem("level04_boss","擊敗 Boss",boss.IsDead?"Boss 已擊敗。":"使用武器擊敗 Boss。",boss.IsDead),new PlayerTaskItem("level04_recycle","資源循環",$"完成回收題目 {house.CompletedQuestions}/{house.TotalQuestions}。",house.CompletedQuestions==house.TotalQuestions)});
   }
   private void Update()
   {
@@ -132,7 +125,7 @@ namespace SDGAdventure.Level04 {
    SceneManager.LoadScene(destination, LoadSceneMode.Single);
    return true;
   }
-  public void Shutdown(){if(failureView)failureView.Close();if(playerHealth)playerHealth.Died-=Fail;if(combatHud)Destroy(combatHud);if(boss)boss.Died-=UpdateState;if(house)house.ProgressChanged-=UpdateState;if(recycle){recycle.Changed-=UpdateState;recycle.Shutdown();Destroy(recycle);}if(completed||failed)Time.timeScale=previousTimeScale;if(hud)hud.SetStatus("");coordinator=null;boss=null;house=null;recycle=null;}
+  public void Shutdown(){if(failureView)failureView.Close();if(playerHealth)playerHealth.Died-=Fail;if(combatHud)Destroy(combatHud);if(boss)boss.Died-=UpdateState;if(house)house.ProgressChanged-=UpdateState;if(recycle){recycle.Changed-=UpdateState;recycle.Shutdown();Destroy(recycle);}if(completed||failed)Time.timeScale=previousTimeScale;lastProgress=-1;coordinator=null;boss=null;house=null;recycle=null;}
   private void OnDestroy()=>Shutdown();
  }
 }

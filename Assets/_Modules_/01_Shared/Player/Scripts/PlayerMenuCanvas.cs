@@ -77,7 +77,7 @@ namespace SDGAdventure.SharedPlayer
         private Button settingsFooter;
 
         public bool CustomPauseVisible => pauseView?.Visible == true;
-        public bool IsVisible => CustomPauseVisible || (overlay != null && overlay.activeSelf);
+        public bool IsVisible => (tasks != null && tasks.Root.activeSelf) || CustomPauseVisible || (overlay != null && overlay.activeSelf);
         public bool BlocksTaskList => CustomPauseVisible && pauseView.BlocksTaskList;
         public bool CancelPauseLayer() => CustomPauseVisible && pauseView.Cancel();
         public bool CancelSettingsLayer() =>
@@ -194,6 +194,7 @@ namespace SDGAdventure.SharedPlayer
 
         public void Hide()
         {
+            if (tasks != null) tasks.Root.SetActive(false);
             activePauseMenu = null;
             pauseView?.Hide();
             if (overlay != null) overlay.SetActive(false);
@@ -206,6 +207,7 @@ namespace SDGAdventure.SharedPlayer
 
         public void ShowPause(PlayerPauseMenu menu)
         {
+            if (tasks != null) tasks.Root.SetActive(false);
             if (OfficialFrontEndSession.Active && menu.ShowLevelActions && CreatePauseView != null)
             {
                 pauseView ??= CreatePauseView(menu);
@@ -229,7 +231,7 @@ namespace SDGAdventure.SharedPlayer
             AddButton("操作設定", menu.OpenSettings, buttonHeight);
             if (menu.ShowLevelActions)
             {
-                AddButton("任務清單", menu.OpenTasksFromPause, buttonHeight);
+                if (menu.TasksEnabled) AddButton("任務清單", menu.OpenTasksFromPause, buttonHeight);
                 AddButton("重新開始本關", menu.RestartLevel, buttonHeight);
                 AddButton("返回選關", menu.ReturnToSelection, buttonHeight);
             }
@@ -299,18 +301,45 @@ namespace SDGAdventure.SharedPlayer
             settingsFooter.gameObject.SetActive(enabled);
         }
 
+        private FieldMenu tasks;
+
         public void ShowTasks(PlayerPauseMenu menu, PlayerTaskJournal journal)
         {
-            BeginPanel("任務清單", 680f, 590f);
-            AddText("完成進度：" + journal.CompletedCount + " / " + journal.TotalCount, 40f, 20);
-            if (journal.TotalCount == 0) AddText("目前沒有任務。", 60f, 18);
-            foreach (PlayerTaskItem task in journal.Tasks)
+            if (!menu.TasksEnabled) return;
+            pauseView?.Hide();
+            overlay.SetActive(false);
+            tasks ??= new FieldMenu(transform, "TaskJournal", "任務清單", "TASK JOURNAL", menu.CloseTasks);
+            tasks.ClearRows();
+            float y = 0;
+            string guidance = journal.Guidance?.Invoke();
+            if (guidance != null && guidance.StartsWith("線索：", System.StringComparison.Ordinal)) guidance = guidance.Substring(3);
+            if (!string.IsNullOrWhiteSpace(guidance))
             {
-                string marker = task.completed ? "✓ 已完成" : "○ 進行中";
-                AddText(marker + "　" + task.title + "\n" + task.description,
-                    112f, 18, TextAnchor.UpperLeft);
+                FieldMenu.Label(tasks.Content, "目前線索",
+                    0, y, 150, 36, 22, FieldMenu.Gold);
+                var hint = FieldMenu.Label(tasks.Content, guidance, 150, y, 796, 36, 21, Color.white);
+                float height = Mathf.Max(36, Mathf.Ceil(hint.preferredHeight) + 6);
+                hint.rectTransform.sizeDelta = new Vector2(796, height);
+                y += height + 12;
             }
-            EndPanel("關閉任務清單（Esc）", menu.CloseTasks);
+            if (journal.TotalCount == 0)
+                FieldMenu.Label(tasks.Content, "目前沒有任務。", 0, 0, 900, 72, 24, FieldMenu.Muted);
+            foreach (var item in journal.Tasks)
+            {
+                var row = FieldMenu.Rect(tasks.Content, "Task", 0, y, 952, 90);
+                row.gameObject.AddComponent<Image>().color = new Color32(34, 35, 36, 255);
+                FieldMenu.Label(row, item.completed ? "已完成" : "進行中", 22, 6, 112, 36, 20,
+                    item.completed ? FieldMenu.Muted : FieldMenu.Gold);
+                var name = FieldMenu.Label(row, item.title, 150, 6, 780, 36, 23, Color.white);
+                float headingHeight = Mathf.Max(36, Mathf.Ceil(name.preferredHeight) + 4);
+                name.rectTransform.sizeDelta = new Vector2(780, headingHeight);
+                var body = FieldMenu.Label(row, item.description, 150, 6 + headingHeight, 780, 34, 20, FieldMenu.Muted);
+                float height = Mathf.Max(34, Mathf.Ceil(body.preferredHeight) + 4);
+                body.rectTransform.sizeDelta = new Vector2(780, height);
+                row.sizeDelta = new Vector2(952, 12 + headingHeight + height);
+                y += row.sizeDelta.y + 6;
+            }
+            tasks.Show($"完成進度    {journal.CompletedCount} / {journal.TotalCount}", y);
         }
 
         public void RefreshSettings(PlayerPauseMenu menu, PlayerInputService input)
