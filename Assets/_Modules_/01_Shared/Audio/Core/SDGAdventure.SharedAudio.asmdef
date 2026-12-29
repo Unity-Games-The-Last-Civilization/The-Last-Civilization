@@ -1,0 +1,6 @@
+{
+    "name": "SDGAdventure.SharedAudio",
+    "rootNamespace": "SDGAdventure.SharedAudio",
+    "references": ["Unity.ugui"],
+    "autoReferenced": true
+}

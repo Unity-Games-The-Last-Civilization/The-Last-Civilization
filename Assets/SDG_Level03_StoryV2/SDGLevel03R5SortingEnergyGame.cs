@@ -86,18 +86,22 @@ namespace SDGAdventure.Level03StoryV2
             if(!font)font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             MakeArt("Industrial background (no fake items/indicators)",root,"SDG_R5_Panel",
                 Vector2.zero,new Vector2(1480f,834f));
-            title=MakeText("電網③　垃圾分類供能",root,new Vector2(0,355),new Vector2(930,70),47,Cyan);
+            // Centres of the three painted bezels in the 1480 x 834 panel.
+            title=MakeText("電網③　垃圾分類供能",root,new Vector2(-11,368),new Vector2(830,72),47,Cyan);
             subtitle=MakeText("拖曳垃圾到正確分類箱，轉換電能並維持必要設備供電！",root,
                 new Vector2(0,303),new Vector2(1090,36),20,Color.white);
-            waveLabel=MakeText("第 1 / 5 波",root,new Vector2(-562,257),new Vector2(255,52),29,Color.white);
-            timerLabel=MakeText("剩餘時間 01:35",root,new Vector2(571,256),new Vector2(250,54),27,Cyan);
+            waveLabel=MakeText("第 1 / 5 波",root,new Vector2(-562,269),new Vector2(244,66),29,Color.white);
+            timerLabel=MakeText("剩餘時間 01:35",root,new Vector2(539,271),new Vector2(284,68),27,Cyan);
+            title.alignByGeometry=waveLabel.alignByGeometry=timerLabel.alignByGeometry=true;
             energyLabel=MakeText("可用電能 0 / 100",root,new Vector2(-12,257),new Vector2(450,51),29,Green);
             Image energyBase=Solid("Energy progress track",root,new Vector2(-10,219),new Vector2(483,16),new Color(.02f,.10f,.13f,.93f));
             energyFill=Solid("REAL energy produced progress",energyBase.rectTransform,new Vector2(-241.5f,0),new Vector2(483,15),Green);
             energyFill.rectTransform.pivot=new Vector2(0,.5f);
             energyFill.rectTransform.anchoredPosition=new Vector2(-241.5f,0);
-            scoreLabel=MakeText("任務評價　☆☆☆",root,new Vector2(-566,212),new Vector2(270,38),22,Amber);
-            comboLabel=MakeText("Combo ×0",root,new Vector2(-565,161),new Vector2(265,54),30,Amber);
+            scoreLabel=MakeText("任務評價　☆☆☆",root,new Vector2(-566,221),new Vector2(285,32),22,Amber);
+            comboLabel=MakeText("Combo ×0",root,new Vector2(-674,186),new Vector2(312,34),26,Amber);
+            comboLabel.rectTransform.pivot=new Vector2(0,.5f);
+            comboLabel.alignment=TextAnchor.MiddleLeft;
             MakeArt("Conveyor is separate decorative sprite",root,"SDG_R5_Belt",
                 new Vector2(-255,78),new Vector2(930,180));
             for(int i=0;i<14;i++)
@@ -216,6 +220,7 @@ namespace SDGAdventure.Level03StoryV2
         {
             gameObject.SetActive(true);
             phase=Phase.Sorting;
+            animAt=0f; sparkBorn=-1f; nextClockRefresh=0f;
             finishedCallback=false;
             timeRemaining=RoundDuration;
             processed=0;correct=0;wrong=0;combo=0;bestCombo=0;power=0;dragging=false;
@@ -237,7 +242,16 @@ namespace SDGAdventure.Level03StoryV2
             SpawnItem();
             RefreshUI();
         }
-        public void Hide(){gameObject.SetActive(false);}
+        public void Hide()
+        {
+            dragging=false;
+            foreach (Image spark in sparks) if (spark) spark.gameObject.SetActive(false);
+            for (int i=0;i<binGlow.Length;i++)
+            {
+                Color color=BinColors[i]; color.a=.035f; binGlow[i].color=color;
+            }
+            gameObject.SetActive(false);
+        }
         private void SpawnItem()
         {
             if(processed>=TotalItems)
@@ -260,6 +274,9 @@ namespace SDGAdventure.Level03StoryV2
             dragIcon.gameObject.SetActive(true);
             itemLabel.text=ItemNames[shuffledItems[processed]];
         }
+        private Camera screenCamera;
+        public void SetScreenCamera(Camera value) => screenCamera=value;
+
         public void BeginDrag()
         {
             if(phase!=Phase.Sorting || processed>=TotalItems)return;
@@ -272,11 +289,11 @@ namespace SDGAdventure.Level03StoryV2
         {
             if(!dragging || phase!=Phase.Sorting)return;
             Vector2 p;
-            if(RectTransformUtility.ScreenPointToLocalPointInRectangle(root,screenPosition,null,out p))
+            if(RectTransformUtility.ScreenPointToLocalPointInRectangle(root,screenPosition,screenCamera,out p))
                 dragRect.anchoredPosition=new Vector2(Mathf.Clamp(p.x,-660,660),Mathf.Clamp(p.y,-350,185));
             for(int i=0;i<4;i++)
             {
-                bool hover=RectTransformUtility.RectangleContainsScreenPoint(bins[i],screenPosition,null);
+                bool hover=RectTransformUtility.RectangleContainsScreenPoint(bins[i],screenPosition,screenCamera);
                 Color c=BinColors[i]; c.a=hover?.40f:.035f; binGlow[i].color=c;
             }
         }
@@ -287,7 +304,7 @@ namespace SDGAdventure.Level03StoryV2
             int found=-1;
             for(int i=0;i<4;i++)
             {
-                if(RectTransformUtility.RectangleContainsScreenPoint(bins[i],screenPosition,null))found=i;
+                if(RectTransformUtility.RectangleContainsScreenPoint(bins[i],screenPosition,screenCamera))found=i;
                 Color c=BinColors[i];c.a=.035f;binGlow[i].color=c;
             }
             if(found<0)

@@ -28,6 +28,22 @@ namespace SDGAdventure.SharedPlayer
             ResolveDropCollision();
         }
 
+        // A disabled copy is owned by the settings view. Reuse the same validation
+        // and UI mirrors without running migrations or saving edits before Apply.
+        private PlayerKeybindingController(InputActionAsset draft, PlayerKeybindingController source)
+        {
+            actions = draft;
+            Settings = JsonUtility.FromJson<PlayerSettingsData>(JsonUtility.ToJson(source.Settings));
+            actions.LoadBindingOverridesFromJson(source.actions.SaveBindingOverridesAsJson());
+        }
+
+        public PlayerKeybindingController CreateDraft(out InputActionAsset draft)
+        {
+            draft = UnityEngine.Object.Instantiate(actions);
+            draft.Disable();
+            return new PlayerKeybindingController(draft, this);
+        }
+
         // 新增預設 L 時保留舊設定：只有頭燈改用未被使用的鍵。
         private void ResolveHeadlampCollision()
         {
@@ -101,14 +117,14 @@ namespace SDGAdventure.SharedPlayer
         {
             if (!ValidMode(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
             Settings.sprintMode = mode;
-            store.Save(actions, Settings);
+            store?.Save(actions, Settings);
         }
 
         public void SetCrouchMode(ButtonMode mode)
         {
             if (!ValidMode(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
             Settings.crouchMode = mode;
-            store.Save(actions, Settings);
+            store?.Save(actions, Settings);
         }
 
         public void SetMouseSensitivity(float value)
@@ -116,7 +132,7 @@ namespace SDGAdventure.SharedPlayer
             if (float.IsNaN(value) || value < 0.1f || value > 10f)
                 throw new ArgumentOutOfRangeException(nameof(value));
             Settings.mouseSensitivity = value;
-            store.Save(actions, Settings);
+            store?.Save(actions, Settings);
         }
 
         public bool TryApply(string mapName, string actionName, int bindingIndex, string path, out string error)
@@ -133,6 +149,15 @@ namespace SDGAdventure.SharedPlayer
             if (!TryNormalizeBinding(action, path, out string normalized))
             {
                 error = "Choose a valid keyboard key or mouse button.";
+                return false;
+            }
+
+            // The front-end draft must also respect shortcuts polled directly
+            // outside the action maps (help, star navigation and C3 diagnostics).
+            if (store == null && (normalized == "<Keyboard>/F1" || normalized == "<Keyboard>/F2" ||
+                normalized == "<Keyboard>/F3" || normalized == "<Keyboard>/F8"))
+            {
+                error = "Reserved shortcut.";
                 return false;
             }
 
@@ -173,7 +198,7 @@ namespace SDGAdventure.SharedPlayer
 
             action.ApplyBindingOverride(bindingIndex, normalized);
             if (mapName == "Gameplay" && (actionName == "TaskList" || actionName == "Inventory")) MirrorBinding(actionName);
-            store.Save(actions, Settings);
+            store?.Save(actions, Settings);
             error = null;
             return true;
         }
@@ -225,7 +250,8 @@ namespace SDGAdventure.SharedPlayer
 
         public void RestoreDefaults()
         {
-            store.Reset(actions);
+            if (store == null) actions.RemoveAllBindingOverrides();
+            else store.Reset(actions);
             Settings = new PlayerSettingsData();
         }
 

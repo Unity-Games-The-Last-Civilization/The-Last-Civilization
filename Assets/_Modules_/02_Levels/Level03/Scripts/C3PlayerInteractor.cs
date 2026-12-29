@@ -14,6 +14,7 @@ namespace C3TreasurePuzzle
         private PlayerInputService sharedInput;
         private bool interactQueued;
         private readonly RaycastHit[] reachHits = new RaycastHit[32];
+        public Camera ViewCamera => playerCamera;
         public C3Interactable CurrentTarget => currentTarget;
         public bool HandlesInteractionInput => isActiveAndEnabled && playerCamera != null;
         public Vector3 ReachOrigin

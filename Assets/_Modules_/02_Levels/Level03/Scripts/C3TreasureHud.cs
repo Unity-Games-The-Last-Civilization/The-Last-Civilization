@@ -6,6 +6,9 @@ namespace C3TreasurePuzzle
     public sealed class C3TreasureHud : MonoBehaviour
     {
         [SerializeField] private C3TreasureProgress progress;
+        [Tooltip("World yaw of north. The C_Main north wall is at z=24.66, and the D exit is south at z=0.32.")]
+        [SerializeField, Range(-180f, 180f)] private float northYawDegrees = 0f;
+        public float NorthYawDegrees => northYawDegrees;
         private C3DeviceState device;
         private bool taskSheetOpen;
         private bool sharedTaskControl;
@@ -68,13 +71,13 @@ namespace C3TreasurePuzzle
         public string GuidanceText => progress == null ? "" : device != null && device.FactoryState == C3FactoryState.Completed
             ? "本關卡已完成"
             : device != null && device.FactoryState == C3FactoryState.Running
-                ? "工廠已恢復運作！輸送帶正在分類廢料。請步行前往南側 D 區出口"
+                ? "主線任務已完成。可自由探索，或對準南側 D 區閘門按 " + InteractionKey + " 離開"
             : device != null && device.FactoryState == C3FactoryState.Starting
                 ? "工廠正在重新啟動，請等待設備恢復運作"
             : device != null && device.Phase == C3DevicePhase.ReadyToActivate
                 ? "解謎完成，請在目前面板按「確認啟動設備」"
                 : progress.AllPartsCollected
-                    ? "零件收集完成，請前往東北側控制台\n按 " + InteractionKey + " 開啟解謎面板"
+                    ? "零件收集完成，請前往西南側控制台\n按 " + InteractionKey + " 開啟解謎面板"
                     : progress.Objective;
 
         public string StatusText => progress == null ? "" :

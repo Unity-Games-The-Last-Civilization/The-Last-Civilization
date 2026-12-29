@@ -225,6 +225,7 @@ namespace SDGAdventure.FrontEnd
                 if (tile.image != null) { tile.image.sprite = options[index].sprite; tile.image.preserveAspect = true; }
                 string id = options[index].id;
                 tile.button.onClick.AddListener(() => SelectAvatar(id));
+                SDGAdventure.SharedAudio.SharedAudioManager.BindButton(tile.button);
             }
             if (pickerPageLabel != null) pickerPageLabel.text = (page + 1) + " / " + pages;
             if (pickerPrevButton != null) pickerPrevButton.interactable = page > 0;

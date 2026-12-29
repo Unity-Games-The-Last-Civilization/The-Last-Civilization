@@ -27,6 +27,8 @@ namespace SDGAdventure.SharedPlayer
 
     public sealed class PlayerPauseMenu : MonoBehaviour
     {
+        public static event Action<float> SensitivitySaved;
+
         [SerializeField] private SharedFirstPersonController player;
         [SerializeField] private Transform testReturnPoint;
         [SerializeField] private bool standaloneLevelActions;
@@ -162,6 +164,8 @@ namespace SDGAdventure.SharedPlayer
         {
             if (State != PlayerMenuState.Settings) return;
             CancelRebind();
+            // Cancellation can set one last settings message before the pause view reads Feedback.
+            Feedback = "";
             State = PlayerMenuState.Paused;
             view.ShowPause(this);
         }
@@ -273,6 +277,7 @@ namespace SDGAdventure.SharedPlayer
         {
             CancelRebind();
             input.RestoreDefaults();
+            SensitivitySaved?.Invoke(input.Keybindings.Settings.mouseSensitivity);
             PlayerViewPreference.Mode = PlayerViewMode.FirstPerson;
             PlayerPerspectiveRig rig = GetComponent<PlayerPerspectiveRig>();
             if (rig != null) rig.ApplyMode();
@@ -310,6 +315,7 @@ namespace SDGAdventure.SharedPlayer
             float rounded = Mathf.Round(value * 10f) * 0.1f;
             if (Mathf.Abs(rounded - input.Keybindings.Settings.mouseSensitivity) < 0.05f) return;
             input.SetMouseSensitivity(rounded);
+            SensitivitySaved?.Invoke(input.Keybindings.Settings.mouseSensitivity);
             view.RefreshSettings(this, input);
         }
 
@@ -328,14 +334,18 @@ namespace SDGAdventure.SharedPlayer
             if (activeRebind != null) { CancelRebind(); return; }
             if (rebindFinishedFrame == Time.frameCount) return;
             if (State == PlayerMenuState.Tasks) CloseTasks();
-            else if (State == PlayerMenuState.Settings) BackToPause();
-            else if (State == PlayerMenuState.Paused) Resume();
+            else if (State == PlayerMenuState.Settings)
+            {
+                if (!view.CancelSettingsLayer()) BackToPause();
+            }
+            else if (State == PlayerMenuState.Paused && !view.CancelPauseLayer()) Resume();
         }
 
         private void HandleUiTaskList()
         {
             if (State == PlayerMenuState.Tasks) CloseTasks();
-            else if (State == PlayerMenuState.Paused && UsesExternalTaskView) OpenTasksFromPause();
+            else if (State == PlayerMenuState.Paused && !view.BlocksTaskList &&
+                     (UsesExternalTaskView || view.CustomPauseVisible)) OpenTasksFromPause();
         }
 
         private void ShowTasks()
