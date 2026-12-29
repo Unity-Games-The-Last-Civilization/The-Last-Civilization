@@ -49,6 +49,7 @@ public sealed class Level02ModuleAdapter : MonoBehaviour, IModuleAdapter
         headlamp.Initialize(player.transform, input);
         gate = gates[0]; plate = plates[0];
         carry = player.gameObject.AddComponent<Level02BoxCarryController>();
+        if (!player.GetComponent<Level02BoxPusher>()) player.gameObject.AddComponent<Level02BoxPusher>();
         gate.SetPlayer(motor);
         gate.PlayerPassedAndGateLocked += Complete;
         blockWeapons = () => carry && carry.HeldBox;

@@ -234,9 +234,10 @@ namespace SDGAdventure.SharedPlayer
             return body != null && !body.isKinematic && IsBoxBody(body);
         }
 
-        private static bool IsBoxBody(Rigidbody body)
+        internal static bool IsBoxBody(Rigidbody body)
         {
             if (body == null) return false;
+            if (body.GetComponent<Level02SpecialBox>() != null) return true;
             // Unity's imported OBJ can have its named root above the Rigidbody,
             // or a named mesh below it. Check both sides of the physics object.
             for (Transform parent = body.transform; parent != null; parent = parent.parent)
