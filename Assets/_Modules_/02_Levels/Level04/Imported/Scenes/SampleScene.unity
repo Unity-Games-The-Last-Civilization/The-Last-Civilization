@@ -38,7 +38,7 @@ RenderSettings:
   m_ReflectionIntensity: 1
   m_CustomReflection: {fileID: 0}
   m_Sun: {fileID: 705507994}
-  m_IndirectSpecularColor: {r: 0, g: 0, b: 0, a: 1}
+  m_IndirectSpecularColor: {r: 0.18028378, g: 0.22571412, b: 0.30692285, a: 1}
   m_UseRadianceAmbientProbe: 0
 --- !u!157 &3
 LightmapSettings:
@@ -1001,13 +1001,13 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 181586968}
   serializedVersion: 2
-  m_LocalRotation: {x: -0.11747428, y: -0, z: -0, w: 0.99307597}
-  m_LocalPosition: {x: -0.295, y: 0.805, z: -0.331}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -3.792, y: 0.7, z: -9.756}
   m_LocalScale: {x: 0.5, y: 0.5, z: 0.5}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: -13.493, y: 0, z: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1001 &193063932
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -1539,7 +1539,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4813302475860898, guid: b0eb2d4d990969844b1b54f631f158b4, type: 3}
       propertyPath: m_LocalPosition.x
-      value: -23.42
+      value: -5.38
       objectReference: {fileID: 0}
     - target: {fileID: 4813302475860898, guid: b0eb2d4d990969844b1b54f631f158b4, type: 3}
       propertyPath: m_LocalPosition.y
@@ -1547,7 +1547,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4813302475860898, guid: b0eb2d4d990969844b1b54f631f158b4, type: 3}
       propertyPath: m_LocalPosition.z
-      value: -14.02
+      value: -15.51
       objectReference: {fileID: 0}
     - target: {fileID: 4813302475860898, guid: b0eb2d4d990969844b1b54f631f158b4, type: 3}
       propertyPath: m_LocalRotation.w
@@ -1951,13 +1951,13 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 541397339}
   serializedVersion: 2
-  m_LocalRotation: {x: -0.7035121, y: 0.07120956, z: -0.07120957, w: 0.7035121}
-  m_LocalPosition: {x: -21.587, y: 0.675, z: -20.86}
+  m_LocalRotation: {x: -0.8498669, y: -0.052156456, z: 0.08567672, w: 0.517364}
+  m_LocalPosition: {x: -3.786, y: 0.923, z: -7.689}
   m_LocalScale: {x: 0.1, y: 0.1, z: 0.1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: -78.44, y: 90, z: -90}
+  m_LocalEulerAnglesHint: {x: -119.490005, y: 23.919998, z: -21.110992}
 --- !u!135 &541397342
 SphereCollider:
   m_ObjectHideFlags: 0
@@ -3293,7 +3293,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4285434089865662, guid: f479314ba9f53c04eb7b54d71c34a39d, type: 3}
       propertyPath: m_LocalPosition.x
-      value: -0.65
+      value: -3.89
       objectReference: {fileID: 0}
     - target: {fileID: 4285434089865662, guid: f479314ba9f53c04eb7b54d71c34a39d, type: 3}
       propertyPath: m_LocalPosition.y
@@ -3301,7 +3301,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4285434089865662, guid: f479314ba9f53c04eb7b54d71c34a39d, type: 3}
       propertyPath: m_LocalPosition.z
-      value: -24.413
+      value: -14.81
       objectReference: {fileID: 0}
     - target: {fileID: 4285434089865662, guid: f479314ba9f53c04eb7b54d71c34a39d, type: 3}
       propertyPath: m_LocalRotation.w
@@ -3990,13 +3990,13 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1593333540}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0.18251471, w: 0.9832032}
-  m_LocalPosition: {x: -22, y: 1.117, z: -9.135}
+  m_LocalRotation: {x: 0, y: -0.7071068, z: 0, w: 0.7071068}
+  m_LocalPosition: {x: -4.114, y: 1.38, z: -13.63}
   m_LocalScale: {x: 0.42154258, y: 0.42154258, z: 0.010538565}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: -21.033}
+  m_LocalEulerAnglesHint: {x: 0, y: -90, z: 0}
 --- !u!114 &1593333542
 MonoBehaviour:
   m_ObjectHideFlags: 0
