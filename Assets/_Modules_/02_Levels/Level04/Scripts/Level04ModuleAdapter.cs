@@ -31,6 +31,7 @@ namespace SDGAdventure.Level04 {
    menu.SetLevelActions(Restart,ReturnToSelection,()=>!failed && (!completionView || !completionView.Visible));UpdateState();return true;
   }
   private Level04CompletionView completionView;
+  private Level04FailureView failureView;
   private RectTransform help, bossPanel;
   private CanvasGroup helpVisibility;
   private RectTransform TopPanel()
@@ -82,7 +83,8 @@ namespace SDGAdventure.Level04 {
   }
   private void Fail(){
    if(completed||failed||!input)return;if(recycle && recycle.Carried)recycle.DropCarried();failed=true;previousTimeScale=Time.timeScale;Time.timeScale=0;input.SetContext(PlayerInputContext.UI);PlayerCursor.LockState=CursorLockMode.None;Cursor.visible=true;
-   var view=gameObject.AddComponent<Level04FailureView>();view.Show(ReturnToSelection,Restart,"生命值歸零");
+   failureView=gameObject.AddComponent<Level04FailureView>();
+   failureView.Show(ReturnFromDeath,RetryFromDeath,"你已死亡");
   }
   private void UpdateState(){
    if(!boss||!house||!recycle||!hud||!journal||!input)return;
@@ -103,7 +105,34 @@ namespace SDGAdventure.Level04 {
   }
   private void Restart(){if(coordinator&&!coordinator.RestartCurrent(out string error))Debug.LogError(error);}
   private void ReturnToSelection(){if(coordinator&&!coordinator.ReturnToSelection(out string error))Debug.LogError(error);}
-  public void Shutdown(){if(playerHealth)playerHealth.Died-=Fail;if(combatHud)Destroy(combatHud);if(boss)boss.Died-=UpdateState;if(house)house.ProgressChanged-=UpdateState;if(recycle){recycle.Changed-=UpdateState;recycle.Shutdown();Destroy(recycle);}if(completed||failed)Time.timeScale=previousTimeScale;if(hud)hud.SetStatus("");coordinator=null;boss=null;house=null;recycle=null;}
+  private bool RetryFromDeath()
+  {
+   if (!coordinator) return false;
+   if (coordinator.RestartCurrent(out string error)) return true;
+   Debug.LogError(error);
+   return false;
+  }
+  private bool ReturnFromDeath()
+  {
+   if (!coordinator) return false;
+   if (OfficialFrontEndSession.Active)
+   {
+    if (coordinator.ReturnToSelection(out string error)) return true;
+    Debug.LogError(error);
+    return false;
+   }
+
+   // Death always returns to the official menu, including direct and development launches.
+   string destination = OfficialFrontEndSession.ScenePath;
+   if (!Application.CanStreamedLevelBeLoaded(destination))
+   {
+    Debug.LogError("Main menu scene is not enabled in Build Settings: " + destination);
+    return false;
+   }
+   SceneManager.LoadScene(destination, LoadSceneMode.Single);
+   return true;
+  }
+  public void Shutdown(){if(failureView)failureView.Close();if(playerHealth)playerHealth.Died-=Fail;if(combatHud)Destroy(combatHud);if(boss)boss.Died-=UpdateState;if(house)house.ProgressChanged-=UpdateState;if(recycle){recycle.Changed-=UpdateState;recycle.Shutdown();Destroy(recycle);}if(completed||failed)Time.timeScale=previousTimeScale;if(hud)hud.SetStatus("");coordinator=null;boss=null;house=null;recycle=null;}
   private void OnDestroy()=>Shutdown();
  }
 }
