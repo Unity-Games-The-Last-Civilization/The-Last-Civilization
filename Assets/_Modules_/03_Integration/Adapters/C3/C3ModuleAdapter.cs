@@ -69,7 +69,11 @@ namespace SDGAdventure.C3
                       !C3CompletionScreen.BlocksGameplayInputThisFrame);
             journal = menu.Journal;
             hud.UseSharedTaskMenu(journal);
-            menu.SetTaskView(() => { RefreshTasks(); hud.OpenTaskSheet(); }, hud.CloseTaskSheet);
+            journal.Guidance = () =>
+            {
+                string story = C3StoryV2Hooks.TaskGuidance?.Invoke();
+                return string.IsNullOrEmpty(story) ? hud.GuidanceText : hud.GuidanceText + "\n" + story;
+            };
             C3PuzzleConsole puzzleConsole = FindObjectOfType<C3PuzzleConsole>();
             C3CompletionScreen completionScreen = FindObjectOfType<C3CompletionScreen>();
             if (puzzleConsole == null || completionScreen == null) return false;
@@ -143,7 +147,7 @@ namespace SDGAdventure.C3
 
         public void Shutdown()
         {
-            if (hud != null) hud.CloseTaskSheet();
+            if (journal != null) journal.Guidance = null;
             if (device != null)
             {
                 device.Activated -= RefreshTasks;

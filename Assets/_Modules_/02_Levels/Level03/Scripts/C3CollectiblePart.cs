@@ -168,7 +168,7 @@ namespace C3TreasurePuzzle
             {
                 EcoAdventureRuntime game = EcoAdventureRuntime.Instance;
                 if (!game) return;
-                game.AddItem(partId, displayName);
+                if (game.Receive(partId, displayName, 1) != 1) return;
                 dropped = false;
                 Rigidbody body = GetComponent<Rigidbody>();
                 if (body) { body.isKinematic = true; body.detectCollisions = false; }

@@ -105,6 +105,10 @@ namespace SDGAdventure.FrontEnd
                 var pickup = prior.items.Find(item => item.id == local);
                 if (pickup != null)
                 {
+                    // The returning local weapon must not displace a stack moved in another level.
+                    pickup = JsonUtility.FromJson<SDGProgressInventoryItemV2>(JsonUtility.ToJson(pickup));
+                    if (pickup.bagPosition > 0 && bag.items.Exists(x => x.bagPosition == pickup.bagPosition))
+                        pickup.bagPosition = 0;
                     bag.items.Add(pickup);
                     int index = Array.IndexOf(prior.quickSlots, local);
                     if (index >= 0 && !string.IsNullOrEmpty(bag.quickSlots[index]))

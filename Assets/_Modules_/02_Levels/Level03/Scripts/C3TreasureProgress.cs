@@ -47,10 +47,11 @@ namespace C3TreasurePuzzle
         public bool TryCollect(string id, string displayName)
         {
             if (PartsSubmitted || (id != FuseId && id != ChipId && id != FilterId)) return false;
-            if (!collected.Add(id)) return false;
+            if (collected.Contains(id)) return false;
+            var game = EcoAdventureRuntime.Instance;
+            if (game && game.Receive(id, displayName, 1) != 1) return false;
+            collected.Add(id);
             LastFeedback = "已取得：" + displayName;
-            if (EcoAdventureRuntime.Instance != null)
-                EcoAdventureRuntime.Instance.AddItem(id, displayName);
             Changed?.Invoke();
             return true;
         }

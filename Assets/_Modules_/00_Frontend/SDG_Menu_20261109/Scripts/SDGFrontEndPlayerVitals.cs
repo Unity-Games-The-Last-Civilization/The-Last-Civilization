@@ -16,6 +16,7 @@ namespace SDGAdventure.FrontEnd
         public Text healthCount; // v2 compatibility only; v3 sets to null
         public Image healthFill;
         public float healthFillMaxWidth = 290f;
+        [SerializeField] private Color normalHealthColor = new Color(.25f, 1f, .52f, .87f);
 
         private int previousHealth = -1;
         private int previousMaximum = -1;
@@ -64,7 +65,7 @@ namespace SDGAdventure.FrontEnd
                     Mathf.Max(0f, healthFillMaxWidth) * Mathf.Clamp01((float)current / maximum));
                 healthFill.color = current <= maximum * .25f
                     ? new Color(1f, .2f, .13f, .93f)
-                    : new Color(.25f, 1f, .52f, .87f);
+                    : normalHealthColor;
             }
         }
     }

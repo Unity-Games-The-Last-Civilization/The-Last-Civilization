@@ -87,7 +87,7 @@ namespace SDGAdventure.FrontEnd
 
             Canvas canvas = GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 60;
+            canvas.sortingOrder = 101; // Above the gameplay status backdrop (100).
 
             CanvasScaler scaler = GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -135,6 +135,15 @@ namespace SDGAdventure.FrontEnd
             if (instance == this) instance = null;
         }
 
+        private void LateUpdate()
+        {
+            if (!holder) return;
+            var scene = SceneManager.GetActiveScene();
+            if (!IsPlayableLevel(scene)) return;
+            bool visible = SDGAdventure.SharedPlayer.LevelUISettings.For(scene)?.showPlayerHUD != false;
+            if (holder.activeSelf != visible) holder.SetActive(visible);
+        }
+
         private void UpdateVisibility(Scene scene)
         {
             bool isLevel = IsPlayableLevel(scene);
@@ -144,6 +153,7 @@ namespace SDGAdventure.FrontEnd
                 for (int i = 0; i < SceneManager.sceneCount; i++)
                     if (IsPlayableLevel(SceneManager.GetSceneAt(i)))
                     {
+                        scene = SceneManager.GetSceneAt(i);
                         isLevel = true;
                         break;
                     }
@@ -153,7 +163,13 @@ namespace SDGAdventure.FrontEnd
                 return;
             }
             EnsureHUD();
-            if (holder != null) holder.SetActive(true);
+            if (holder == null) return;
+
+            var profileAnchor = (RectTransform)holder.transform;
+            // Align the visible frame, accounting for transparent padding in the artwork.
+            profileAnchor.anchoredPosition = new Vector2(16f, 10f);
+            profileAnchor.localScale = new Vector3(.88f, .88f, 1f);
+            holder.SetActive(SDGAdventure.SharedPlayer.LevelUISettings.For(scene)?.showPlayerHUD != false);
         }
 
         private static bool IsPlayableLevel(Scene scene)
@@ -188,7 +204,6 @@ namespace SDGAdventure.FrontEnd
             anchor.anchorMin = new Vector2(0f, 1f);
             anchor.anchorMax = new Vector2(0f, 1f);
             anchor.pivot = new Vector2(0f, 1f);
-            anchor.anchoredPosition = new Vector2(24f, -24f);
             anchor.sizeDelta = new Vector2(480f, 191f);
             anchor.localScale = Vector3.one;
 
