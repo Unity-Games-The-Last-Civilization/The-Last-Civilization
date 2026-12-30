@@ -65,7 +65,8 @@ public class TreasureDetector : MonoBehaviour
             scanBallScript = FindFirstObjectByType<scanball>();
         }
 
-        // 自動安裝 Level01 視覺化 HUD 與第一區域三點定位小地圖
+        // 先建立末日環境、透明空氣牆與無盡延伸地板，再初始化小地圖與視覺化 HUD
+        Level01EnvironmentController.EnsureInstalled(gameObject.scene, transform);
         Level01HudController.EnsureInstalled(this, scanBallScript);
         audioController = Level01AudioController.GetOrCreate(gameObject.scene);
 

@@ -521,9 +521,11 @@ public sealed class Level01Minimap : MonoBehaviour
         RenderTexture rt = RenderTexture.GetTemporary(MapResolution, MapResolution, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
         GameObject camGo = new GameObject("Level01_MinimapCaptureCam_Temp");
         RenderTexture previousActive = RenderTexture.active;
+        bool previousFog = RenderSettings.fog;
 
         try
         {
+            RenderSettings.fog = false;
             Camera capCam = camGo.AddComponent<Camera>();
             capCam.transform.position = new Vector3(mapCenterXZ.x, 26f, mapCenterXZ.y);
             capCam.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
@@ -545,6 +547,7 @@ public sealed class Level01Minimap : MonoBehaviour
         }
         finally
         {
+            RenderSettings.fog = previousFog;
             RenderTexture.active = previousActive;
             RenderTexture.ReleaseTemporary(rt);
             DestroyImmediate(camGo);
