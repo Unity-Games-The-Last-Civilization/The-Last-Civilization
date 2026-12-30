@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using C3TreasurePuzzle;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
@@ -281,6 +282,7 @@ namespace SDGAdventure.Level03StoryV2
         {
             if(phase!=Phase.Sorting || processed>=TotalItems)return;
             dragging=true;
+            C3LevelAudio.Play("UIClick", true);
             dragRect.SetAsLastSibling();
             // Keep the feedback and button above the dragged object.
             powerButton.transform.SetAsLastSibling();
@@ -309,12 +311,14 @@ namespace SDGAdventure.Level03StoryV2
             }
             if(found<0)
             {
+                C3LevelAudio.Play("Error", true);
                 dragRect.anchoredPosition=itemHome;
                 sortingFeedback.text="請把物品拖入分類箱內";
                 sortingFeedback.color=Cyan;
                 return;
             }
             bool right=found==ItemBins[shuffledItems[processed]];
+            C3LevelAudio.Play(right ? "Confirm" : "Error", true);
             if(right)
             {
                 correct++;combo++;bestCombo=Mathf.Max(bestCombo,combo);
@@ -338,12 +342,14 @@ namespace SDGAdventure.Level03StoryV2
         {
             if(phase==Phase.Won)return;
             loadSelected[row]=!loadSelected[row];
+            C3LevelAudio.Play("UIClick", true);
             RefreshUI();
         }
         private void TrySupply()
         {
             if(phase==Phase.Sorting)
             {
+                C3LevelAudio.Play("Error", true);
                 sortingFeedback.text="請先完成五波、共 20 件物品的分類！";
                 sortingFeedback.color=Amber;
                 return;
@@ -352,6 +358,7 @@ namespace SDGAdventure.Level03StoryV2
             // Completing all five waves is mandatory, not just accumulating energy.
             if(processed<TotalItems || power<RequiredPower)
             {
+                C3LevelAudio.Play("UIClick", true);
                 Begin();
                 return;
             }
@@ -359,11 +366,13 @@ namespace SDGAdventure.Level03StoryV2
             for(int i=0;i<4;i++)if(loadSelected[i])used+=Loads[i];
             if(!loadSelected[0]||!loadSelected[1]||!loadSelected[2])
             {
+                C3LevelAudio.Play("Error", true);
                 powerStatus.text="污染處理、安全通風和輸送帶必須全部供電。";
                 powerStatus.color=Red;return;
             }
             if(used>PowerLimit || used>power)
             {
+                C3LevelAudio.Play("Error", true);
                 powerStatus.text="電網過載！需求 "+used+" / 可用 "+power+"，請關閉非必要照明。";
                 powerStatus.color=Red;return;
             }
@@ -431,6 +440,7 @@ namespace SDGAdventure.Level03StoryV2
                 timeRemaining=Mathf.Max(0f,timeRemaining-dt);
                 if(timeRemaining<=0f)
                 {
+                    C3LevelAudio.Play("Error", true);
                     phase=Phase.Ready;
                     dragIcon.gameObject.SetActive(false);
                     sortingFeedback.text="時間到！五波分類尚未完成，請重新挑戰。";

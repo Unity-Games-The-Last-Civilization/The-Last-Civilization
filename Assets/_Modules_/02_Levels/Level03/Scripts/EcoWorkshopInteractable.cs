@@ -118,6 +118,7 @@ public sealed class EcoWorkshopInteractable : MonoBehaviour
         if (!workshop.Powered)
         {
             game.Notify("請先啟動工廠設備");
+            C3LevelAudio.Play("Error", true);
             return;
         }
         bool collected = false;

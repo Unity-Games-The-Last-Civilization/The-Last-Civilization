@@ -177,6 +177,10 @@ namespace SDGAdventure.FrontEnd
         private Launch launch;
         private string launchPath;
         private SlotIdentity launchAuto;
+#if UNITY_EDITOR
+        private bool observedEntryScene;
+        internal static bool IsEditorPreview => instance && instance.playing?.Transient == true;
+#endif
 
         internal static bool StartFresh(string path, bool newGame, SlotIdentity consent, out string error)
         {
@@ -338,6 +342,7 @@ namespace SDGAdventure.FrontEnd
             private readonly string owner;
             private readonly string fingerprint;
             internal bool Missing { get; }
+            internal bool Transient { get; }
 
             internal SlotIdentity(SDGProgressRecordV1 record)
             {
@@ -346,12 +351,17 @@ namespace SDGAdventure.FrontEnd
                 fingerprint = record.fileHash;
             }
 
-            private SlotIdentity(bool missing)
+            private SlotIdentity(bool missing, bool transient = false)
             {
-                Slot = 0;
+                Slot = transient ? -1 : 0;
                 owner = SDGSaveProfilesV2.ActiveId;
                 Missing = missing;
+                Transient = transient;
             }
+
+#if UNITY_EDITOR
+            internal static SlotIdentity EditorPreview() => new SlotIdentity(false, transient: true);
+#endif
 
             internal static SlotIdentity ObserveAuto()
             {
@@ -364,9 +374,9 @@ namespace SDGAdventure.FrontEnd
             internal bool Matches(SDGProgressRecordV1 record) => Owned && record.slot == Slot &&
                 fingerprint != null && fingerprint == record.fileHash;
 
-            internal bool Unchanged() => Owned && (Missing ?
+            internal bool Unchanged() => Owned && (Transient || (Missing ?
                 !File.Exists(SlotPath(Slot)) && !Directory.Exists(SlotPath(Slot)) :
-                TryReadSlot(Slot, out var record) && Matches(record));
+                TryReadSlot(Slot, out var record) && Matches(record)));
 
             internal bool TryResolve(out SDGProgressRecordV1 record)
             {
@@ -407,7 +417,9 @@ namespace SDGAdventure.FrontEnd
                 return Refuse("owner", "無法確認目前玩家的存檔歸屬。", out message);
             if (!source.Unchanged())
                 return Refuse("source", "目前存檔已變更或無法讀取，未覆寫任何存檔。", out message);
-            if (!SaveCore(source.Slot, source, out message))
+            // Only the preview has no backing slot. Keep owner and switch-target validation.
+            message = "";
+            if (!source.Transient && !SaveCore(source.Slot, source, out message))
                 return Refuse("write", "儲存失敗，請確認遊戲狀態和可用空間後再試。", out message);
             if (target == null)
             {
@@ -637,7 +649,7 @@ namespace SDGAdventure.FrontEnd
         {
             var added = reason & ~seen;
             seen |= reason;
-            if (AutoSaveEnabled && !restoreHealthPending && !switching && !switchFailed && !departing)
+            if (AutoSaveEnabled && playing?.Transient != true && !restoreHealthPending && !switching && !switchFailed && !departing)
                 pending |= added;
         }
 
@@ -685,7 +697,18 @@ namespace SDGAdventure.FrontEnd
 
         private void SceneLoaded(Scene scene, LoadSceneMode mode)
         {
+#if UNITY_EDITOR
+            // Enter Play Mode can report an Editor-only mode for the first scene.
+            // Observe menu/selection starts too, so a later development launch is not a preview.
+            if (mode == LoadSceneMode.Additive) return;
+            bool standaloneC3 = !observedEntryScene && scene.path == C3.C3ModuleAdapter.ScenePath &&
+                scene == SceneManager.GetActiveScene() && SceneManager.sceneCount == 1;
+            observedEntryScene |= LevelOf(scene.path) != 0 || scene.path == OfficialFrontEndSession.ScenePath ||
+                scene.path == ModuleCoordinator.SelectionScenePath;
+            if (mode != LoadSceneMode.Single && !standaloneC3) return;
+#else
             if (mode != LoadSceneMode.Single) return;
+#endif
             CaptureBootstrap();
             departing = false;
             ConnectCompletionEvent();
@@ -729,9 +752,28 @@ namespace SDGAdventure.FrontEnd
             }
             else if (pendingRestore == null)
             {
+                if (playing?.Transient == true)
+                {
+                    var profile = SDGSaveProfilesV2.Active;
+                    completedMask = profile.completedMask & 15;
+                    playSeconds = Mathf.Max(0, profile.totalPlaySeconds);
+                }
                 ResetPassages();
                 playing = autoSlot = null;
                 entry = null;
+#if UNITY_EDITOR
+                if (standaloneC3 && launch == Launch.None && EcoAdventureRuntime.Instance)
+                {
+                    // Scene-only play needs a session for the same passage validation as the menu.
+                    // This identity has no disk slot and no inherited passage rights.
+                    playing = SlotIdentity.EditorPreview();
+                    OfficialFrontEndSession.BeginEditorPreview();
+                    completedMask = 0;
+                    playSeconds = 0f;
+                    entry = CaptureEntry(scene.path);
+                    ObserveScene(scene, false);
+                }
+#endif
             }
             launch = Launch.None;
             launchAuto = null;
@@ -850,6 +892,8 @@ namespace SDGAdventure.FrontEnd
         private static bool SaveCore(int slot, SlotIdentity expected, out string message)
         {
             message = "";
+            if (instance && instance.playing?.Transient == true)
+            { message = "編輯器直接試玩不寫入正式存檔。請從主選單開始遊戲後再儲存。"; return false; }
             if (slot < 0 || slot > 12) { message = "不支援的存檔欄位"; return false; }
             if (instance == null) { message = "存檔服務尚未啟動"; return false; }
             if (restoreHealthPending || instance.departing || instance.switchFailed || instance.switching) { message = "正在還原存檔，禁止覆寫欄位。"; return false; }
@@ -1202,6 +1246,7 @@ namespace SDGAdventure.FrontEnd
 
         private void PersistSummary()
         {
+            if (playing?.Transient == true) return;
             PlayerPrefs.SetInt(SecondsPref, CurrentPlaySeconds);
             PlayerPrefs.SetInt(CompletedPref, completedMask & 15);
             PlayerPrefs.Save();

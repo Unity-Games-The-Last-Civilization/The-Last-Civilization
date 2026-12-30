@@ -18,6 +18,11 @@ namespace SDGAdventure.SharedPlayer
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Reset() => Active = false;
 
+#if UNITY_EDITOR
+        // A standalone preview uses the same pause view and home destination as a menu launch.
+        public static void BeginEditorPreview() => Active = true;
+#endif
+
         public static void Observe(Scene scene, string developmentSelectionPath)
         {
             if (scene.path == ScenePath) Active = true;

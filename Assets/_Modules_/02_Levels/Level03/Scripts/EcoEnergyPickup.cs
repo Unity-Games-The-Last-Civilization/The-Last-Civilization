@@ -78,6 +78,7 @@ namespace C3TreasurePuzzle
                 SalvageName, EnergyValue);
             if (actuallyAdded <= 0) return false;
             collected = true;
+            C3LevelAudio.Play("Pickup");
             gameObject.SetActive(false); // Prevent repeated collection this scene.
             return true;
         }
