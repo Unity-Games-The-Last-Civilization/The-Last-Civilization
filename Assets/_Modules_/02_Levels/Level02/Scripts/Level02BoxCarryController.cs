@@ -13,6 +13,8 @@ namespace SDGAdventure.SharedPlayer
         [SerializeField, Min(0.5f)] private float boxPickupDistance = 3.5f;
         [SerializeField] private LayerMask raycastLayers = ~0;
         [SerializeField, Min(0.5f)] private float boxHoldDistance = 1.3f;
+        // 箱子拿在手上的高度（公尺，相對畫面中央）：負數較低，正數較高。
+        [SerializeField, Range(-1f, 1f)] private float boxHoldHeight = -0.4f;
         [SerializeField, Min(0.05f)] private float boxRotationDegreesPerPixel = 0.45f;
         [SerializeField, Min(1f)] private float boxCarrySpeed = 12f;
         [SerializeField, Min(90f)] private float boxTurnSpeed = 1200f;
@@ -395,7 +397,8 @@ namespace SDGAdventure.SharedPlayer
                 Vector3.Distance(playerCamera.transform.position,
                     transform.position + Vector3.up * 1.25f) + 1.1f) : boxHoldDistance;
             Vector3 center = playerCamera.transform.position +
-                playerCamera.transform.forward * distance;
+                playerCamera.transform.forward * distance +
+                playerCamera.transform.up * boxHoldHeight;
             Vector3 localOffset = Vector3.Scale(heldCenterLocal, heldBox.transform.lossyScale);
             return center - rotation * localOffset;
         }

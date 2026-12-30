@@ -24,7 +24,22 @@ Kd 0.88 0.57 0.04
 Ks 0.45 0.36 0.12
 Ns 85
 
-newmtl GoldStar
-Kd 0.98 0.70 0.07
-Ks 0.75 0.61 0.20
-Ns 170
+newmtl BoxTop
+Kd 0.82 0.60 0.38
+Ks 0 0 0
+Ns 1
+
+newmtl BoxLeft
+Kd 0.66 0.45 0.27
+Ks 0 0 0
+Ns 1
+
+newmtl BoxRight
+Kd 0.50 0.33 0.19
+Ks 0 0 0
+Ns 1
+
+newmtl BoxTape
+Kd 0.93 0.82 0.60
+Ks 0 0 0
+Ns 1
