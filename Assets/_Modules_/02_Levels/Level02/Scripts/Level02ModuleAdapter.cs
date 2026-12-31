@@ -51,6 +51,7 @@ public sealed class Level02ModuleAdapter : MonoBehaviour, IModuleAdapter
         headlamp.Initialize(player.transform, input);
         gate = gates[0]; plate = plates[0];
         carry = player.gameObject.AddComponent<Level02BoxCarryController>();
+        if (!player.GetComponent<Level02BoxPusher>()) player.gameObject.AddComponent<Level02BoxPusher>();
         gate.UseSharedExit();
         exit = RollingDoorExit.BindLevel(player.transform, CanLeave, Complete, "開啟出口鐵捲門，前往第三關");
         blockWeapons = () => carry && carry.HeldBox;
