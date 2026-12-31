@@ -82,8 +82,47 @@ public class DoorInteraction : MonoBehaviour
         batteryTransformCached = true;
     }
 
+    private void RestoreBatteryState()
+    {
+        // 共用讀檔在場景啟動後還原收集進度與門禁欄位。第十項代表合成完成。
+        if (IsBusy || IsBatteryCrafted || treasureDetector == null ||
+            !treasureDetector.IsAllTreasuresFound()) return;
+
+        IsBatteryCrafted = true;
+        IsBatteryInserted = IsOpen && isOpenTriggered;
+        // 實體門與電力面板已由共用讀檔還原。
+        if (IsBatteryInserted || finalItem == null) return;
+
+        finalItem.position = hoverBaseWorldPos;
+        finalItem.rotation = cachedSlotWorldRot;
+        finalItem.localScale = originalBatteryLocalScale;
+        finalItem.gameObject.SetActive(true);
+        hoverGlowLight = CreateBatteryLight(hoverBaseWorldPos);
+        ConfigureHoverLight();
+        GetAudio()?.StartBatteryHoverLoop(finalItem);
+    }
+
+    private Light CreateBatteryLight(Vector3 position)
+    {
+        GameObject lightGo = new GameObject("SynthesisPointLight");
+        activeVfxObjects.Add(lightGo);
+        lightGo.transform.position = position;
+        Light light = lightGo.AddComponent<Light>();
+        light.type = LightType.Point;
+        light.range = 8.5f;
+        return light;
+    }
+
+    private void ConfigureHoverLight()
+    {
+        hoverGlowLight.color = new Color(0.55f, 0.95f, 1f);
+        hoverGlowLight.intensity = 1.6f;
+    }
+
     void Update()
     {
+        RestoreBatteryState();
+
         // 電池合成完畢後在插入口上方輕柔懸浮待命，等待玩家按下 F 塞入
         if (IsBatteryCrafted && !isOpenTriggered && !IsBusy && finalItem != null && finalItem.gameObject.activeSelf)
         {
@@ -197,13 +236,8 @@ public class DoorInteraction : MonoBehaviour
         GameObject haloOrb = CreateGlowSphere("SynthesisHaloOrb", synthesisCenter, new Color(0.32f, 0.88f, 1.0f, 0.8f), true, out Material haloMat);
         haloOrb.transform.localScale = Vector3.zero;
 
-        GameObject lightGo = new GameObject("SynthesisPointLight");
-        activeVfxObjects.Add(lightGo);
-        lightGo.transform.position = synthesisCenter;
-        Light synthLight = lightGo.AddComponent<Light>();
-        synthLight.type = LightType.Point;
+        Light synthLight = CreateBatteryLight(synthesisCenter);
         synthLight.color = new Color(0.50f, 0.90f, 1.0f);
-        synthLight.range = 8.5f;
         synthLight.intensity = 0f;
 
         ParticleSystem burstPs = CreateSynthesisParticles(synthesisCenter);
@@ -326,8 +360,7 @@ public class DoorInteraction : MonoBehaviour
         if (coreOrb != null) Destroy(coreOrb);
         if (haloOrb != null) Destroy(haloOrb);
         hoverGlowLight = synthLight;
-        hoverGlowLight.color = new Color(0.55f, 0.95f, 1f);
-        hoverGlowLight.intensity = 1.6f;
+        ConfigureHoverLight();
 
         // 4. 電池平穩移至插入口上方懸浮，等待玩家按下 F 塞入
         if (finalItem != null)
@@ -357,6 +390,9 @@ public class DoorInteraction : MonoBehaviour
 
         if (treasureDetector != null)
         {
+            // Battery_10 是收集目標，與門口的 Enrge 為不同物件。
+            Transform target = treasureDetector.targetBottles[treasureDetector.TotalCount - 1];
+            if (target != null && target != finalItem) target.gameObject.SetActive(false);
             treasureDetector.MarkCraftedBatteryComplete();
         }
         BatteryCrafted?.Invoke();
