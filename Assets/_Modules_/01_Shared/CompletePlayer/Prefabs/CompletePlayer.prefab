@@ -81,3 +81,5 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9fd72c0fb9e55914e86f8d1a7d20fee8, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  characterModelPrefab: {fileID: 919132149155446097, guid: c4a9e7b13f2048d69a12b5e8f7c3d401, type: 3}
+  modelScale: 0.9
