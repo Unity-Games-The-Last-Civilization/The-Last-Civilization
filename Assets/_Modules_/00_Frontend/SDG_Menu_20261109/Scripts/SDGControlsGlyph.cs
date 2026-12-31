@@ -4,6 +4,7 @@ using UnityEngine.UI;
 namespace SDGAdventure.FrontEnd
 {
     // Controls-only pictograms. Same 32-unit optical grid and stroke throughout.
+    [RequireComponent(typeof(CanvasRenderer))]
     public sealed class SDGControlsGlyph : MaskableGraphic
     {
         string action;

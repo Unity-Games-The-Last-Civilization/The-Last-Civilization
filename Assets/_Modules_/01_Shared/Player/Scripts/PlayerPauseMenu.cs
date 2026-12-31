@@ -27,6 +27,8 @@ namespace SDGAdventure.SharedPlayer
 
     public sealed class PlayerPauseMenu : MonoBehaviour
     {
+        public static event Action<float> SensitivitySaved;
+
         [SerializeField] private SharedFirstPersonController player;
         [SerializeField] private Transform testReturnPoint;
         [SerializeField] private bool standaloneLevelActions;
@@ -124,9 +126,17 @@ namespace SDGAdventure.SharedPlayer
             view.ShowPause(this);
         }
 
+        public bool TasksEnabled => LevelUISettings.For(gameObject.scene)?.enableTaskJournalUI != false;
+
+        private void LateUpdate()
+        {
+            if (State == PlayerMenuState.Tasks && !TasksEnabled) CloseTasks();
+        }
+
         public void OpenTasks()
         {
             if (State != PlayerMenuState.Playing || input == null || (canOpen != null && !canOpen())) return;
+            if (!TasksEnabled) return;
             tasksOpenedFromPause = false;
             EnterUi(PlayerMenuState.Tasks);
             ShowTasks();
@@ -135,6 +145,7 @@ namespace SDGAdventure.SharedPlayer
         public void OpenTasksFromPause()
         {
             if (State != PlayerMenuState.Paused) return;
+            if (!TasksEnabled) return;
             tasksOpenedFromPause = true;
             State = PlayerMenuState.Tasks;
             ShowTasks();
@@ -275,6 +286,7 @@ namespace SDGAdventure.SharedPlayer
         {
             CancelRebind();
             input.RestoreDefaults();
+            SensitivitySaved?.Invoke(input.Keybindings.Settings.mouseSensitivity);
             PlayerViewPreference.Mode = PlayerViewMode.FirstPerson;
             PlayerPerspectiveRig rig = GetComponent<PlayerPerspectiveRig>();
             if (rig != null) rig.ApplyMode();
@@ -312,6 +324,7 @@ namespace SDGAdventure.SharedPlayer
             float rounded = Mathf.Round(value * 10f) * 0.1f;
             if (Mathf.Abs(rounded - input.Keybindings.Settings.mouseSensitivity) < 0.05f) return;
             input.SetMouseSensitivity(rounded);
+            SensitivitySaved?.Invoke(input.Keybindings.Settings.mouseSensitivity);
             view.RefreshSettings(this, input);
         }
 
@@ -330,7 +343,10 @@ namespace SDGAdventure.SharedPlayer
             if (activeRebind != null) { CancelRebind(); return; }
             if (rebindFinishedFrame == Time.frameCount) return;
             if (State == PlayerMenuState.Tasks) CloseTasks();
-            else if (State == PlayerMenuState.Settings) BackToPause();
+            else if (State == PlayerMenuState.Settings)
+            {
+                if (!view.CancelSettingsLayer()) BackToPause();
+            }
             else if (State == PlayerMenuState.Paused && !view.CancelPauseLayer()) Resume();
         }
 

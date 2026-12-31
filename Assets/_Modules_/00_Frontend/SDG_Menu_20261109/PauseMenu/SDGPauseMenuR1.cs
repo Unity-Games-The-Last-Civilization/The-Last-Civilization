@@ -11,25 +11,28 @@ using UnityEngine.SceneManagement;
 
 namespace SDGAdventure.FrontEnd
 {
-    public sealed class SDGPauseMenuR1 : MonoBehaviour, IPlayerPauseView
+    public sealed class SDGPauseMenuR1 : MonoBehaviour, IPlayerPauseView, IPlayerPauseSettingsView
     {
-        private enum Page { Main, Controls, SwitchList, Switch, Home, Quit }
+        private enum Page { Main, Introduction, SwitchList, Switch, Home, Quit }
         private static readonly Color Gold = new Color32(255, 192, 20, 255);
         private static readonly Color Dark = new Color32(13, 14, 15, 255);
-        private static readonly string[] Icons = { "Resume", "Save", "Settings", "Controls", "Restart", "Home", "Quit" };
-        private static readonly string[] Names = { "繼續遊戲", "切換存檔", "遊戲設定", "操作說明", "重新開始", "返回主選單", "離開遊戲" };
-        private static readonly string[] English = { "RESUME", "SWITCH SAVE", "SETTINGS", "CONTROLS", "RESTART", "MAIN MENU", "QUIT GAME" };
+        private static readonly string[] Icons = { "Resume", "Save", "Settings", "Introduction", "Restart", "Home", "Quit" };
+        private static readonly string[] Names = { "繼續遊戲", "切換存檔", "遊戲設定", "遊戲介紹", "重新開始", "返回主選單", "離開遊戲" };
+        private static readonly string[] English = { "RESUME", "SWITCH SAVE", "SETTINGS", "GAME INTRODUCTION", "RESTART", "MAIN MENU", "QUIT GAME" };
 
         // References are shared with Main Menu R2, including the alpha silhouette of its plate.
         [SerializeField] private Sprite divider, factoryMark, stripes, play, gear, power;
+        [SerializeField] private RectTransform settingsBrand;
 
         private PlayerPauseMenu owner;
+        private RectTransform settingsHost;
+        private SDGControlsR1 settingsView;
         private CanvasGroup main, dialog;
         [SerializeField] private Sprite warningPanel;
         private Image mission;
         private Text feedback, title, question, note;
-        private RectTransform controls, prompt;
-        private readonly List<Text> keys = new List<Text>();
+        private RectTransform introduction, prompt;
+        private Text chapter, story, objective;
         private readonly List<Text> tasks = new List<Text>();
         private readonly List<SDGPauseButtonR1> actions = new List<SDGPauseButtonR1>();
         private readonly List<SDGPauseButtonR1> options = new List<SDGPauseButtonR1>();
@@ -148,7 +151,7 @@ namespace SDGAdventure.FrontEnd
                     icon.pivot = new Vector2(0f, .5f);
                     icon.anchoredPosition = new Vector2(icon.anchoredPosition.x, -h / 2);
                 }
-                button.icon.sprite = index == 0 ? play : index == 2 ? gear : index == 6 ? power : Art(Icons[index]);
+                button.icon.sprite = index == 0 ? play : index == 2 ? gear : index == 6 ? power : Art(index == 3 ? "Controls" : Icons[index]);
                 button.caption = Label(rect, caption, 76, -2, 285, 39, 24, 3);
                 button.subtitle = Label(rect, English[index], 77, 33, 280, 28, 16, 2);
             }
@@ -201,7 +204,7 @@ namespace SDGAdventure.FrontEnd
             Label(root, "遊戲暫停", 119, 222, 145, 41, 25, 5);
             ImageAt(root, "Line", 249, 254, 245, 2, Color.white);
             Action[] callbacks = { owner.Resume, OpenSwitch, owner.OpenSettings,
-                () => Open(Page.Controls, 3), RestartGame, () => Open(Page.Home, 5), () => Open(Page.Quit, 6) };
+                () => Open(Page.Introduction, 3), RestartGame, () => Open(Page.Home, 5), () => Open(Page.Quit, 6) };
             for (int i = 0; i < Icons.Length; i++)
             {
                 float y = i == 6 ? 811 : 308 + i * 78;
@@ -221,20 +224,18 @@ namespace SDGAdventure.FrontEnd
         private void BuildDialogs()
         {
             dialog = Full(transform, "Dialog", new Color(0, 0, 0, .77f)).gameObject.AddComponent<CanvasGroup>();
-            controls = Panel("ControlsPanel", 1130, 816);
-            Label(controls, "操作說明    CONTROLS", 52, 24, 840, 58, 28, 2).color = Gold;
-            int i = 0;
-            foreach (var row in PlayerMenuCanvas.CurrentBindings(PlayerInputService.Instance))
-            {
-                float x = 54 + i / 12 * 533, y = 98 + i % 12 * 51;
-                Label(controls, row.label, x, y, 180, 48, 21);
-                var key = Label(controls, "", x + 180, y, 303, 48, 20, 0, TextAnchor.MiddleRight);
-                key.color = Gold;
-                keys.Add(key);
-                ImageAt(controls, "Rule", x, y + 48, 483, 1, new Color(1, 1, 1, .22f));
-                i++;
-            }
-            back = Button(controls, "Back", "返回", 415, 731, 300, 56, () => Cancel());
+            introduction = Center(dialog.transform, "IntroductionPanel", 1056, 680);
+            Full(introduction, "Surface", Dark);
+            ImageAt(introduction, "Accent", 64, 57, 8, 42, Gold);
+            Label(introduction, "遊戲介紹    GAME INTRODUCTION", 94, 46, 900, 62, 25, 2).color = Gold;
+            ImageAt(introduction, "Rule", 64, 135, 928, 2, new Color(1, 1, 1, .2f));
+            chapter = Label(introduction, "", 64, 165, 928, 66, 36, 3);
+            chapter.fontStyle = FontStyle.Bold;
+            story = Label(introduction, "", 64, 248, 928, 142, 26);
+            story.lineSpacing = 1.45f;
+            Label(introduction, "行動目標    OBJECTIVE", 64, 415, 928, 40, 21, 2).color = Gold;
+            objective = Label(introduction, "", 64, 460, 928, 68, 26);
+            back = Button(introduction, "Back", "返回", 378, 566, 300, 56, () => Cancel());
 
             prompt = Panel("Prompt", 748, 368, warningPanel);
             title = Label(prompt, "", 48, 18, 658, 58, 25, 3);
@@ -290,6 +291,7 @@ namespace SDGAdventure.FrontEnd
         public void Hide()
         {
             if (!Visible) return;
+            if (settingsHost) settingsHost.gameObject.SetActive(false);
             owner.Journal.Changed -= RefreshTasks;
             CloseSwitch();
             ResetPageFocus();
@@ -299,12 +301,41 @@ namespace SDGAdventure.FrontEnd
 
         private void ShowMain()
         {
+            if (settingsHost) settingsHost.gameObject.SetActive(false);
+            main.gameObject.SetActive(true);
             ResetPageFocus();
             CloseSwitch();
             page = Page.Main;
             dialog.gameObject.SetActive(false);
             main.interactable = main.blocksRaycasts = !slotsOpen;
             Navigate(actions);
+        }
+
+        public bool ShowSettings()
+        {
+            if (!settingsBrand || !PlayerInputService.Instance ||
+                PlayerInputService.Instance.Keybindings == null) return false;
+            if (!settingsHost)
+            {
+                settingsHost = Center(transform, "Shared Settings", 1672, 941);
+                settingsHost.gameObject.SetActive(false);
+                var panel = settingsHost.gameObject.AddComponent<SDGGameSettingsPanelV1>();
+                settingsView = SDGControlsR1.Install(settingsHost, panel, settingsBrand, owner.BackToPause);
+                panel.controls = settingsView;
+            }
+            ResetPageFocus();
+            main.gameObject.SetActive(false);
+            dialog.gameObject.SetActive(false);
+            settingsHost.SetAsLastSibling();
+            settingsHost.gameObject.SetActive(true);
+            return true;
+        }
+
+        public bool CancelSettings()
+        {
+            if (!settingsView || !settingsView.isActiveAndEnabled) return false;
+            settingsView.RequestCancel();
+            return true;
         }
 
         private void Open(Page next, int index)
@@ -319,13 +350,21 @@ namespace SDGAdventure.FrontEnd
             page = next;
             main.interactable = main.blocksRaycasts = false;
             dialog.gameObject.SetActive(true);
-            controls.gameObject.SetActive(page == Page.Controls);
-            prompt.gameObject.SetActive(page != Page.Controls);
-            if (page == Page.Controls)
+            introduction.gameObject.SetActive(page == Page.Introduction);
+            prompt.gameObject.SetActive(page != Page.Introduction);
+            if (page == Page.Introduction)
             {
-                int i = 0;
-                foreach (var row in PlayerMenuCanvas.CurrentBindings(PlayerInputService.Instance))
-                    keys[i++].text = row.key;
+                string path = owner.gameObject.scene.path;
+                (chapter.text, story.text, objective.text) =
+                    path.Contains("/Level01/") ?
+                    ("01    污染之地", "污染蔓延，廢棄物堆積在眼前。\n仔細翻找，這片土地上仍有能再次利用的資源。", "搜尋可回收的資源，展開環境修復行動。") :
+                    path.Contains("/Level02/") ?
+                    ("02    廢棄倉庫", "倉庫深處散落著工廠修復所需的物資。\n在成排的貨箱之間辨認星星標記，找到需要轉移的那一批。", "將指定貨箱搬到對應平台，為修復工廠做好準備。") :
+                    path.Contains("/Level03/") ?
+                    ("03    沉寂的淨化工廠", "淨化設備停擺，廠房裡一片昏暗。\n維修所需的零件散落在廠區各處，控制台正等著重新啟動。", "找回三個維修零件，透過控制台恢復工廠運作。") :
+                    path.Contains("/Level04/") ?
+                    ("04    最後的機械守衛", "資源循環的最後一段路上，失控的機械守衛擋住了去路。\n只有排除眼前的威脅，才能讓回收的資源重新投入使用。", "排除機械守衛的阻礙，完成最後的資源循環任務。") :
+                    ("最後的文明", "回收可用的資源，逐步修復受到污染的環境。", "依照所在區域的任務指引行動。");
                 Navigate(new List<SDGPauseButtonR1> { back });
                 return;
             }
@@ -573,6 +612,7 @@ namespace SDGAdventure.FrontEnd
 
         private void LateUpdate()
         {
+            if (settingsHost && settingsHost.gameObject.activeSelf) return;
             SyncSlots();
             if (page == Page.SwitchList || busy || slotsOpen || !TryStartNavigation(out bool backwards)) return;
             var target = backwards ? lastAction : firstAction;
@@ -590,7 +630,7 @@ namespace SDGAdventure.FrontEnd
             }
 
             // Level 03 publishes its optional objectives separately from the shared journal.
-            if (owner.UsesExternalTaskView && owner.gameObject.scene.path == SDGAdventure.C3.C3ModuleAdapter.ScenePath)
+            if (owner.gameObject.scene.path == SDGAdventure.C3.C3ModuleAdapter.ScenePath)
             {
                 var device = FindFirstObjectByType<C3DeviceState>();
                 if (device && device.CanLeave)

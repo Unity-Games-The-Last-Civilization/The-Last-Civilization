@@ -6,6 +6,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using TMPro;
 using SDGAdventure.SharedAudio;
+using SDGAdventure.SharedPlayer;
 
 namespace SDGAdventure.FrontEnd
 {
@@ -16,6 +17,7 @@ namespace SDGAdventure.FrontEnd
         public float music = .8f;
         public float effects = 1f;
         public float ui = 1f;
+        public bool useAlternateMenuMusic;
         public AudioVolumes Audio => new AudioVolumes(master, music, ui, effects);
         public bool fullscreen = true;
         public int width;
@@ -30,6 +32,7 @@ namespace SDGAdventure.FrontEnd
     public sealed class SDGGameSettingsRuntimeV1 : MonoBehaviour
     {
         const string P = "SDG_Settings_V1_";
+        const string MenuMusicKey = P + "MenuMusic";
         public const string AutoSaveKey = "SDG_SP_AutoEnabled";
         static SDGGameSettingsRuntimeV1 instance;
         static bool inverted;
@@ -65,6 +68,7 @@ namespace SDGAdventure.FrontEnd
             activeOwner = GetOwnerId();
             SyncOwnerAutoSave();
             SharedAudioSettings.Changed += OnAudioChanged;
+            PlayerPauseMenu.SensitivitySaved += OnPauseSensitivitySaved;
             Apply(Load(), false);
             SceneManager.sceneLoaded += OnSceneLoaded;
         }
@@ -73,6 +77,7 @@ namespace SDGAdventure.FrontEnd
             if (instance != this) return;
             SceneManager.sceneLoaded -= OnSceneLoaded;
             SharedAudioSettings.Changed -= OnAudioChanged;
+            PlayerPauseMenu.SensitivitySaved -= OnPauseSensitivitySaved;
             instance = null;
         }
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -117,19 +122,28 @@ namespace SDGAdventure.FrontEnd
             s.music = audio.music;
             s.effects = audio.effects;
             s.ui = audio.ui;
+            s.useAlternateMenuMusic = LoadMenuMusicSelection();
             s.fullscreen = PlayerPrefs.GetInt(P + "Fullscreen", Screen.fullScreen ? 1 : 0) != 0;
             s.width = PlayerPrefs.GetInt(P + "Width", 0);
             s.height = PlayerPrefs.GetInt(P + "Height", 0);
             s.quality = PlayerPrefs.GetInt(P + "Quality", QualitySettings.GetQualityLevel());
-            s.sensitivity = Mathf.Clamp(PlayerPrefs.GetFloat(P + "Sensitivity", 2f), .1f, 10f);
+            s.sensitivity = ReadSensitivity();
             s.invertY = PlayerPrefs.GetInt(P + "InvertY", 0) != 0;
             s.autoSave = ReadOwnerAutoSave();
             return s;
         }
-        public static void SaveAndApply(SDGSettingsDataV1 s)
+        internal static bool LoadMenuMusicSelection() => PlayerPrefs.GetInt(MenuMusicKey, 0) == 1;
+
+        public static void SaveAndApply(SDGSettingsDataV1 s) => SaveAndApply(s, false);
+
+        internal static void SaveAndApply(SDGSettingsDataV1 s, bool saveMenuMusic)
         {
             if (s == null) throw new ArgumentNullException(nameof(s));
             SharedAudioSettings.Save(s.Audio);
+            if (saveMenuMusic)
+                PlayerPrefs.SetInt(MenuMusicKey, s.useAlternateMenuMusic ? 1 : 0);
+            else
+                s.useAlternateMenuMusic = LoadMenuMusicSelection();
             PlayerPrefs.SetInt(P + "Fullscreen", s.fullscreen ? 1 : 0);
             PlayerPrefs.SetInt(P + "Width", Mathf.Max(0, s.width));
             PlayerPrefs.SetInt(P + "Height", Mathf.Max(0, s.height));
@@ -141,6 +155,22 @@ namespace SDGAdventure.FrontEnd
             PlayerPrefs.Save();
             Apply(s, true);
         }
+        static float ReadSensitivity()
+        {
+            // Older installations may only have the shared player settings.
+            if (!PlayerPrefs.HasKey(P + "Sensitivity") && PlayerInputService.Instance &&
+                PlayerInputService.Instance.Keybindings != null)
+                return PlayerInputService.Instance.Keybindings.Settings.mouseSensitivity;
+            return Mathf.Clamp(PlayerPrefs.GetFloat(P + "Sensitivity", 2f), .1f, 10f);
+        }
+
+        void OnPauseSensitivitySaved(float sensitivity)
+        {
+            current.sensitivity = sensitivity;
+            PlayerPrefs.SetFloat(P + "Sensitivity", sensitivity);
+            PlayerPrefs.Save();
+        }
+
         internal static void ApplyControls(float sensitivity, bool invertY)
         {
             if (current == null) current = Load();
@@ -268,13 +298,16 @@ namespace SDGAdventure.FrontEnd
             if (current == null) return;
             // Existing shared FPS input saves sensitivity in its own settings store.
             var input = SDGAdventure.SharedPlayer.PlayerInputService.Instance;
+            // The input service and settings runtime can initialize in either order.
+            if (!PlayerPrefs.HasKey(P + "Sensitivity") && input && input.Keybindings != null)
+                current.sensitivity = ReadSensitivity();
             if (input != null && input.Keybindings != null &&
                 Mathf.Abs(input.Keybindings.Settings.mouseSensitivity - current.sensitivity) > .01f)
             {
                 input.SetMouseSensitivity(current.sensitivity);
             }
             // Legacy mouse-look scripts in C3/Level04 are still supported.
-            MonoBehaviour[] behaviours = FindObjectsOfType<MonoBehaviour>(true);
+            MonoBehaviour[] behaviours = FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.InstanceID);
             foreach (MonoBehaviour mb in behaviours)
             {
                 if (mb == null || !mb.gameObject.scene.IsValid()) continue;

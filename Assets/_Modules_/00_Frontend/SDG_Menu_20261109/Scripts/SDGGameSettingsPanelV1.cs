@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using SDGAdventure.SharedAudio;
+using SDGAdventure.SharedPlayer;
 
 namespace SDGAdventure.FrontEnd
 {
@@ -34,11 +35,13 @@ namespace SDGAdventure.FrontEnd
             Render();
         }
 
-        internal void ReturnFromControls(int tab)
-        {
-            if (tab >= 0) SelectTab(tab);
-            tabs[tab >= 0 ? tab : 2].Select();
-        }
+        internal SDGSettingsDataV1 Draft => draft;
+        internal bool CanSelectMenuMusic => gameObject.scene.path == OfficialFrontEndSession.ScenePath;
+        internal string ResolutionCaption => resolutions.Count == 0 ? "目前解析度" :
+            resolutions[resolutionIndex].x + " × " + resolutions[resolutionIndex].y;
+        internal string QualityCaption => QualitySettings.names.Length == 0 ? "預設" :
+            QualitySettings.names[Mathf.Clamp(draft.quality, 0, QualitySettings.names.Length - 1)];
+
         void Awake()
         {
             InstallAudioRow();
@@ -127,23 +130,39 @@ namespace SDGAdventure.FrontEnd
             rect.anchoredPosition = new Vector2(rect.anchoredPosition.x, y);
         }
 
-        void PreviewAudio()
+        internal void PreviewAudio()
         {
             SharedAudioSettings.Preview(draft.Audio);
             Render();
+        }
+
+        internal void PreviewMenuMusic()
+        {
+            if (CanSelectMenuMusic) SharedAudioGameIntegration.PreviewMenuMusic(draft.useAlternateMenuMusic);
         }
 
         void OnEnable()
         {
             draft = SDGGameSettingsRuntimeV1.Load();
             BuildResolutions();
+            if (controls)
+            {
+                Render();
+                controls.Open(draft);
+                return;
+            }
             SelectTab(selectedTab);
             if (status != null) status.text = "調整後按「套用設定」儲存";
         }
 
         void OnDisable()
         {
-            if (draft != null) SharedAudioSettings.Preview(SharedAudioSettings.Load());
+            if (draft == null) return;
+            SharedAudioSettings.Preview(SharedAudioSettings.Load());
+            if (!CanSelectMenuMusic) return;
+            bool savedMenuMusic = SDGGameSettingsRuntimeV1.LoadMenuMusicSelection();
+            if (draft.useAlternateMenuMusic != savedMenuMusic)
+                SharedAudioGameIntegration.PreviewMenuMusic(savedMenuMusic);
         }
         void BuildResolutions()
         {
@@ -163,7 +182,7 @@ namespace SDGAdventure.FrontEnd
             if (resolutionIndex < 0) resolutionIndex = resolutions.IndexOf(current);
             resolutionIndex = Mathf.Max(0, resolutionIndex);
         }
-        void SelectResolution(int delta)
+        internal void SelectResolution(int delta)
         {
             if (resolutions.Count == 0) return;
             resolutionIndex = (resolutionIndex + delta + resolutions.Count) % resolutions.Count;
@@ -171,7 +190,7 @@ namespace SDGAdventure.FrontEnd
             draft.height = resolutions[resolutionIndex].y;
             Render();
         }
-        void SelectQuality(int delta)
+        internal void SelectQuality(int delta)
         {
             int length = QualitySettings.names.Length;
             if (length <= 0) return;
@@ -202,27 +221,34 @@ namespace SDGAdventure.FrontEnd
             if (uiValue != null) uiValue.text = Mathf.RoundToInt(draft.ui * 100) + "%";
             if (sensitivityValue != null) sensitivityValue.text = draft.sensitivity.ToString("0.0") + "x";
             if (fullscreenValue != null) fullscreenValue.text = draft.fullscreen ? "開" : "關";
-            if (resolutionValue != null) resolutionValue.text = resolutions.Count == 0 ? "目前解析度" :
-                resolutions[resolutionIndex].x + " × " + resolutions[resolutionIndex].y;
-            if (qualityValue != null) qualityValue.text = QualitySettings.names.Length == 0 ? "預設" :
-                QualitySettings.names[Mathf.Clamp(draft.quality, 0, QualitySettings.names.Length - 1)];
+            if (resolutionValue != null) resolutionValue.text = ResolutionCaption;
+            if (qualityValue != null) qualityValue.text = QualityCaption;
             if (invertValue != null) invertValue.text = draft.invertY ? "開" : "關";
             if (autoValue != null) autoValue.text = draft.autoSave ? "開" : "關";
         }
-        void Save()
+        internal void Save()
         {
-            SDGGameSettingsRuntimeV1.SaveAndApply(draft);
+            SDGGameSettingsRuntimeV1.SaveAndApply(draft, CanSelectMenuMusic);
+            // Runtime keeps the instance passed to Apply. Subsequent edits need a separate draft.
+            draft = SDGGameSettingsRuntimeV1.Load();
+            BuildResolutions();
+            Render();
             if (status != null) status.text = "設定已儲存，切換關卡後仍會保留";
         }
-        void Defaults()
+        internal void Defaults()
         {
-            draft = new SDGSettingsDataV1();
+            bool previousMenuMusic = draft.useAlternateMenuMusic;
+            draft = new SDGSettingsDataV1
+            {
+                useAlternateMenuMusic = !CanSelectMenuMusic && previousMenuMusic
+            };
             draft.fullscreen = Screen.fullScreen;
             draft.quality = QualitySettings.GetQualityLevel();
             draft.width = Screen.width;
             draft.height = Screen.height;
             BuildResolutions();
             PreviewAudio();
+            if (previousMenuMusic != draft.useAlternateMenuMusic) PreviewMenuMusic();
             if (status != null) status.text = "已載入預設值，按「套用設定」才會儲存";
         }
     }
