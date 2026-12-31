@@ -229,7 +229,7 @@ public class TreasureDetector : MonoBehaviour
 
         if (IsAllSearchablesFound())
         {
-            displayText += "材料已集齊\n去門口旁的機器合成電池";
+            displayText += IsAllTreasuresFound() ? "電池已合成\n先在門旁供電，再與鐵捲門互動" : "材料已集齊\n去門口旁的機器合成電池";
         }
         else if (distanceHistory.Count == 0)
         {

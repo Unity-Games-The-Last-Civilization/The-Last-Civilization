@@ -105,12 +105,12 @@ namespace SDGAdventure.Level03.MissionGatesV7.Editor
             Transform physicalRoot = Required(scene, "C_CollisionProxies");
             MakeGate(physicalRoot, BId, new Vector3(-.30f, 2.02f, 12.50f),
                 4.55f, 2.94f, true, true,
-                C3MissionLockedVerticalShutter.UnlockMilestone.AllThreePartsCollected,
-                progress, device, iron, rib, housing);
+                C3MissionLockedVerticalShutter.UnlockMilestone.PermanentlyClosed,
+                device, iron, rib, housing);
             MakeGate(physicalRoot, DId, new Vector3(-12.50f, 2.02f, .32f),
                 4.55f, 2.94f, false, false,
-                C3MissionLockedVerticalShutter.UnlockMilestone.FactoryRunning,
-                progress, device, iron, rib, housing);
+                C3MissionLockedVerticalShutter.UnlockMilestone.MissionExit,
+                device, iron, rib, housing);
 
             EditorSceneManager.MarkSceneDirty(scene);
             if (!EditorSceneManager.SaveScene(scene))
@@ -119,10 +119,10 @@ namespace SDGAdventure.Level03.MissionGatesV7.Editor
             WriteReport("APPLIED: Level03 C_Main.unity\n" +
                 "Backup: " + backup + "\n" +
                 "B entrance: original 20-strip PVC curtain hidden; one 4.55m x 2.94m iron shutter at (-0.30,2.02,12.50).\n" +
-                "B unlock: C3TreasureProgress.AllPartsCollected = true (3 mission parts).\n" +
-                "D exit: existing frame and trigger kept; one 4.55m x 2.94m iron shutter at (-12.50,2.02,0.32).\n" +
-                "D unlock: C3DeviceState.FactoryState == Running or Completed (after puzzle and factory start).\n" +
-                "Once unlocked, player proximity raises shutter from either side. Otherwise the panel and collider stay closed.\n" +
+                "B remains permanently closed.\n" +
+                "D exit: existing frame kept; one 4.55m x 2.94m iron shutter at (-12.50,2.02,0.32).\n" +
+                "D unlock: C3DeviceState.CanLeave.\n" +
+                "The unlocked D exit rises only on an aimed player interaction.\n" +
                 "Exact v6-generated B/D gate objects removed, if found; no equipment or cabinet doors touched.\n" +
                 "Level01 / Level02 / Level04 unchanged.\n" +
                 "Unity compile and PlayMode validation must be completed on the user's computer.");
@@ -141,7 +141,7 @@ namespace SDGAdventure.Level03.MissionGatesV7.Editor
         private static void MakeGate(Transform root, string id, Vector3 center, float width,
             float height, bool alongZ, bool addGuides,
             C3MissionLockedVerticalShutter.UnlockMilestone milestone,
-            C3TreasureProgress progress, C3DeviceState device,
+            C3DeviceState device,
             Material iron, Material rib, Material housing)
         {
             GameObject anchor = new GameObject(id);
@@ -178,7 +178,7 @@ namespace SDGAdventure.Level03.MissionGatesV7.Editor
             }
             // Existing D jambs/lintel remain intact; no duplicate structural frame.
             C3MissionLockedVerticalShutter gate = anchor.AddComponent<C3MissionLockedVerticalShutter>();
-            gate.Configure(milestone, progress, device, mover, height + .17f, 2.4f, 3.5f);
+            gate.Configure(milestone, device, mover, height + .17f, 2.4f);
         }
 
         private static GameObject Cube(Transform parent, string name, Vector3 localPos,

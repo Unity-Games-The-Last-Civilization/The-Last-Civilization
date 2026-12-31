@@ -122,17 +122,7 @@ public class RecycleHouse : MonoBehaviour
 
         Debug.Log("目前完成題數：" + currentQuestion);
 
-        // 五題全部完成
-        if (currentQuestion >= answers.Length)
-        {
-            Debug.Log("恭喜完成任務!");
-
-            if (winPanel != null)
-            {
-                winPanel.SetActive(true);
-            }
-        }
-
+        // The formal level adapter opens settlement after the final submission.
         // 回傳是否答對
         return isCorrect;
     }

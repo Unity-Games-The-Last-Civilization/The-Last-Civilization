@@ -281,7 +281,7 @@ namespace SDGAdventure.FrontEnd
                 }
             }
             if (loadButton != null) loadButton.interactable = selectedValid;
-            // The menu is not a valid checkpoint; F5 / pause menu is the correct save context.
+            // The menu is not a valid checkpoint.
             if (saveButton != null) saveButton.interactable = UnityEngine.SceneManagement.SceneManager.GetActiveScene().path.IndexOf("/02_Levels/Level0", StringComparison.OrdinalIgnoreCase) >= 0 && selectedSlot != 0;
             if (deleteButton != null) deleteButton.interactable = selectedValid;
             if (continueButton != null) continueButton.interactable = SDGSaveProgressRuntimeV1.NewestSlot() >= 0;

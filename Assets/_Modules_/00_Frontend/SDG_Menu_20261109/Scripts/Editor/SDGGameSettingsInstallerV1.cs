@@ -159,7 +159,7 @@ namespace SDGAdventure.FrontEnd.Editor
                 presenter.sensitivityValue = MakeValue(input, "2.0x", 90);
                 MakeRowLabel(input, "反轉 Y 軸", 23);
                 presenter.invertButton = MakeFieldButton(input, "Invert Y", new Vector2(140, 23), new Vector2(274, 39), out presenter.invertValue);
-                MakeText(input, "Input tip A", "WASD：移動    滑鼠：視角    E：互動    F5：手動存檔", new Vector2(0, -44), new Vector2(650, 34), 17, TextAlignmentOptions.Center);
+                MakeText(input, "Input tip A", "WASD：移動    滑鼠：視角    E：互動", new Vector2(0, -44), new Vector2(650, 34), 17, TextAlignmentOptions.Center);
                 MakeText(input, "Input tip B", "靈敏度與反轉 Y 軸會保存並在切換關卡後套用", new Vector2(0, -111), new Vector2(650, 27), 15, TextAlignmentOptions.Center);
 
                 // Page 3 - saved-profiles auto-save preference.
