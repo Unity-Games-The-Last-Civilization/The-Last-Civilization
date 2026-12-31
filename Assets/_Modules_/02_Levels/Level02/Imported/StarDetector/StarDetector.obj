@@ -1,4 +1,4 @@
-# Industrial star-box detector, authored as a static OBJ model
+# Industrial box-guide terminal, authored as a static OBJ model
 # Units: meters, Y up, front faces +Z; origin at floor center
 mtllib StarDetector.mtl
 s off
@@ -178,26 +178,46 @@ f 81 82 86 85
 f 84 88 87 83
 f 81 85 88 84
 f 82 83 87 86
-o Gold_Star_Emblem
-usemtl GoldStar
-v 0 1.04 0.318
-v 0 1.23 0.319
-v 0.045 1.095 0.319
-v 0.18 1.095 0.319
-v 0.072 1.015 0.319
-v 0.11 0.88 0.319
-v 0 0.97 0.319
-v -0.11 0.88 0.319
-v -0.072 1.015 0.319
-v -0.18 1.095 0.319
-v -0.045 1.095 0.319
-f 89 91 90
-f 89 92 91
-f 89 93 92
-f 89 94 93
-f 89 95 94
-f 89 96 95
-f 89 97 96
-f 89 98 97
-f 89 99 98
-f 89 90 99
+o Box_Emblem_Left
+usemtl BoxLeft
+v -0.18 1.034 0.319
+v 0 0.95 0.319
+v 0 0.782 0.319
+v -0.18 0.866 0.319
+f 89 92 91 90
+o Box_Emblem_Right
+usemtl BoxRight
+v 0 0.95 0.319
+v 0.18 1.034 0.319
+v 0.18 0.866 0.319
+v 0 0.782 0.319
+f 93 96 95 94
+o Box_Emblem_Top
+usemtl BoxTop
+v -0.18 1.034 0.319
+v 0 0.95 0.319
+v 0.18 1.034 0.319
+v 0 1.118 0.319
+f 97 98 99 100
+o Box_Emblem_Tape
+usemtl BoxTape
+v -0.115 1.0037 0.321
+v -0.065 0.9803 0.321
+v 0.115 1.0643 0.321
+v 0.065 1.0877 0.321
+v -0.115 0.9437 0.321
+v -0.065 0.9203 0.321
+f 101 102 103 104
+f 105 106 102 101
+o Info_Emblem
+usemtl SensorGreen
+v -0.025 1.155 0.319
+v 0.025 1.155 0.319
+v 0.025 1.235 0.319
+v -0.025 1.235 0.319
+v -0.025 1.26 0.319
+v 0.025 1.26 0.319
+v 0.025 1.30 0.319
+v -0.025 1.30 0.319
+f 107 108 109 110
+f 111 112 113 114

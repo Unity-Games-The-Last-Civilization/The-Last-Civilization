@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Audio;
@@ -17,10 +18,15 @@ namespace SDGAdventure.SharedAudio
     public sealed class SharedAudioManager : MonoBehaviour
     {
         const string ResourceRoot = "SharedAudio/";
+        const float MenuMusicFadeSeconds = .18f;
         readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
         AudioMixer mixer;
         AudioMixerGroup musicGroup, uiGroup, effectsGroup;
         AudioSource music, ui, effects;
+        Coroutine musicFade;
+        AudioClip musicFadeTarget;
+        float musicGain = 1f;
+        float musicChannelVolume = 1f;
         bool mixerReady;
         static int lastButtonFrame = -1;
         public static SharedAudioManager Instance { get; private set; }
@@ -119,6 +125,58 @@ namespace SDGAdventure.SharedAudio
         // A level may supply its own imported AudioClip. Null ends the current BGM.
         public void PlayMusic(AudioClip clip)
         {
+            CancelMusicFade();
+            SetMusicGain(1f);
+            PlayMusicClip(clip);
+        }
+
+        public void FadeToMenuMusic(AudioClip clip)
+        {
+            if (!clip || (musicFade != null && musicFadeTarget == clip) ||
+                (musicFade == null && music.clip == clip && music.isPlaying)) return;
+            CancelMusicFade();
+            musicFadeTarget = clip;
+            musicFade = StartCoroutine(FadeMusic(clip));
+        }
+
+        void CancelMusicFade()
+        {
+            if (musicFade == null) return;
+            StopCoroutine(musicFade);
+            musicFade = null;
+            musicFadeTarget = null;
+        }
+
+        IEnumerator FadeMusic(AudioClip clip)
+        {
+            if (music.clip != clip || !music.isPlaying)
+            {
+                if (music.isPlaying) yield return FadeMusicGain(0f);
+                SetMusicGain(0f);
+                PlayMusicClip(clip);
+            }
+            yield return FadeMusicGain(1f);
+            musicFade = null;
+            musicFadeTarget = null;
+        }
+
+        IEnumerator FadeMusicGain(float target)
+        {
+            while (musicGain != target)
+            {
+                yield return null;
+                SetMusicGain(Mathf.MoveTowards(musicGain, target, Time.unscaledDeltaTime / MenuMusicFadeSeconds));
+            }
+        }
+
+        void SetMusicGain(float gain)
+        {
+            musicGain = gain;
+            music.volume = musicChannelVolume * gain;
+        }
+
+        void PlayMusicClip(AudioClip clip)
+        {
             if (music.clip == clip && music.isPlaying) return;
             music.Stop();
             music.clip = clip;
@@ -148,16 +206,18 @@ namespace SDGAdventure.SharedAudio
 
         void ApplyVolumes(AudioVolumes volumes)
         {
-            ApplyChannel(music, "MusicVolume", volumes.music);
+            musicChannelVolume = ApplyChannel(music, "MusicVolume", volumes.music, musicGain);
             ApplyChannel(ui, "InterfaceVolume", volumes.ui);
             ApplyChannel(effects, "EffectsVolume", volumes.effects);
         }
 
-        void ApplyChannel(AudioSource source, string parameter, float value)
+        float ApplyChannel(AudioSource source, string parameter, float value, float gain = 1f)
         {
             source.mute = value <= 0f;
             bool routed = mixerReady && mixer.SetFloat(parameter, Mathf.Max(-80f, 20f * Mathf.Log10(Mathf.Max(.0001f, value))));
-            source.volume = routed ? 1f : value;
+            float channelVolume = routed ? 1f : value;
+            source.volume = channelVolume * gain;
+            return channelVolume;
         }
     }
 }

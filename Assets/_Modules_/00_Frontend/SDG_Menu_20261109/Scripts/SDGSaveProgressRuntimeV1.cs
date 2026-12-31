@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -52,6 +52,8 @@ namespace SDGAdventure.FrontEnd
         public string id;
         public string name;
         public int quantity;
+        // One based. Zero denotes a legacy, overflow or quick-slot item.
+        public int bagPosition;
     }
 
     [Serializable]
@@ -1453,7 +1455,9 @@ namespace SDGAdventure.FrontEnd
                 if (entry == null || string.IsNullOrEmpty(entry.id) || entry.quantity <= 0)
                     throw new InvalidOperationException("Invalid inventory item. Save refused.");
                 state.items.Add(new SDGProgressInventoryItemV2
-                { id = entry.id, name = entry.name, quantity = entry.quantity });
+                { id = entry.id, name = entry.name, quantity = entry.quantity,
+                    bagPosition = entry.slot >= EcoAdventureRuntime.QuickCount
+                        ? entry.slot - EcoAdventureRuntime.QuickCount + 1 : 0 });
             }
             return state;
         }
@@ -1471,6 +1475,11 @@ namespace SDGAdventure.FrontEnd
                 if (item == null || string.IsNullOrEmpty(item.id) || item.quantity < 1 ||
                     item.quantity > 100000 || !ids.Add(item.id))
                     return false;
+            var positions = new HashSet<int>();
+            foreach (var item in state.items)
+                if (item.bagPosition < 0 || item.bagPosition > EcoAdventureRuntime.SlotCount - EcoAdventureRuntime.QuickCount ||
+                    (item.bagPosition != 0 && (!positions.Add(item.bagPosition) ||
+                        Array.IndexOf(state.quickSlots, item.id) >= 0))) return false;
             var slotIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (string id in state.quickSlots)
                 if (!string.IsNullOrEmpty(id) && (!ids.Contains(id) || !slotIds.Add(id)))
@@ -1484,13 +1493,27 @@ namespace SDGAdventure.FrontEnd
             EcoAdventureRuntime bag = EcoAdventureRuntime.Instance;
             if (!bag || bag.quickSlots == null || bag.quickSlots.Length != 5)
                 throw new InvalidOperationException("Persistent inventory unavailable for restoration.");
+            // Migrate missing positions before M4 compares the restored snapshot.
+            // Keep explicit holes and never discard entries that exceed capacity.
+            var occupied = new HashSet<int>();
+            foreach (var item in state.items)
+                if (item.bagPosition > 0) occupied.Add(item.bagPosition);
+            int next = 1;
+            foreach (var item in state.items)
+            {
+                if (item.bagPosition != 0 || Array.IndexOf(state.quickSlots, item.id) >= 0) continue;
+                while (occupied.Contains(next)) next++;
+                if (next <= EcoAdventureRuntime.SlotCount - EcoAdventureRuntime.QuickCount)
+                    item.bagPosition = next++;
+            }
             // This list is the live owner of inventory quantities; reconstruct it
             // atomically from validated slot data instead of calling AddItem (which
             // could auto-equip or refuse world-unique items).
             bag.inventory.Clear();
             foreach (var item in state.items)
                 bag.inventory.Add(new EcoAdventureRuntime.InventoryItem
-                { id = item.id, name = item.name, quantity = item.quantity });
+                { id = item.id, name = item.name, quantity = item.quantity,
+                    slot = item.bagPosition == 0 ? -1 : item.bagPosition + EcoAdventureRuntime.QuickCount - 1 });
             Array.Copy(state.quickSlots, bag.quickSlots, 5);
             bag.selectedSlot = state.selectedSlot;
             bag.ammoInMagazine = state.ammoInMagazine;

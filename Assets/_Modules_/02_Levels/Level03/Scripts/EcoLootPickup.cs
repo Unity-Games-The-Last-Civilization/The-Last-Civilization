@@ -14,10 +14,10 @@ public class EcoLootPickup : MonoBehaviour
         EcoAdventureRuntime game = EcoAdventureRuntime.Instance;
         if (game == null) return;
 
-        game.AddItem(itemId, itemName, quantity);
-        if (autoHotbar)
-            game.EquipFirstAvailable(itemId);
-
+        if (quantity <= 0) return;
+        quantity -= game.Receive(itemId, itemName, quantity);
+        if (quantity > 0) return;
+        gameObject.SetActive(false);
         Destroy(gameObject);
     }
 }

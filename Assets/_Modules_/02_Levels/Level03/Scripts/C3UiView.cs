@@ -16,12 +16,9 @@ namespace C3TreasurePuzzle
         private C3PlayerInteractor interactor;
         private Font font;
         internal bool ShowCompass => crosshair && crosshair.activeInHierarchy;
-        private GameObject puzzlePanel, taskPanel, completionPanel, crosshair, compactPanel, puzzleBackdrop, completionBackdrop;
+        private GameObject puzzlePanel, completionPanel, crosshair, compactPanel, puzzleBackdrop, completionBackdrop;
         private GameObject promptBackdrop;
-        private Text taskText, prompt, compactTask, notice, puzzleTitle, puzzleClue, puzzleOrder, puzzleFeedback, completeText, crosshairText;
-        private Text taskProgress, taskHintTitle, taskHint;
-        private readonly Text[] taskRows = new Text[5];
-        private float lastTaskTextWidth = -1f;
+        private Text prompt, compactTask, notice, puzzleTitle, puzzleClue, puzzleOrder, puzzleFeedback, completeText, crosshairText;
         private RectTransform puzzleControlsRow;
         private readonly Button[] choices = new Button[3];
         private Button confirm, retry, activate, cancelActivation, presentation;
@@ -73,7 +70,8 @@ namespace C3TreasurePuzzle
 
             Text cross = TextItem("Crosshair", root, "+", 26, TextAnchor.MiddleCenter);
             SetRect(cross.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, 0), new Vector2(40, 40));
-            crosshair = cross.gameObject;crosshairText=cross;
+            crosshair = cross.gameObject;
+            crosshairText = cross;
             promptBackdrop = Panel("InteractionPromptBacking", root,
                 new Vector2(0.5f, 0.5f), new Vector2(0, -52),
                 new Vector2(480, 44), new Color(0.04f, 0.08f, 0.10f, 0.83f));
@@ -81,34 +79,12 @@ namespace C3TreasurePuzzle
             promptBackdrop.SetActive(false);
             prompt = TextItem("InteractionPrompt", root, "", 18, TextAnchor.MiddleCenter);
             SetRect(prompt.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, -52), new Vector2(480, 44));
-            compactPanel = Panel("CompactPanel", root, new Vector2(0, 1), new Vector2(16, -16), new Vector2(82, 40), new Color(0.035f, 0.065f, 0.09f, 0.72f));
+            compactPanel = Panel("PickupFeedback", root, new Vector2(0, 1), new Vector2(16, -16), new Vector2(82, 40), new Color(0.035f, 0.065f, 0.09f, 0.72f));
             compactPanel.GetComponent<Image>().raycastTarget = false;
-            compactTask = TextItem("CompactTask", compactPanel.transform, "任務", 18, TextAnchor.MiddleLeft);
+            compactTask = TextItem("PickupLabel", compactPanel.transform, "已拾取", 18, TextAnchor.MiddleLeft);
             Stretch(compactTask.rectTransform, 10);
             notice = TextItem("ConsoleNotice", root, "", 18, TextAnchor.MiddleCenter);
             SetRect(notice.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, -110), new Vector2(600, 65));
-
-            taskPanel = Panel("TaskSheet", root, new Vector2(0, 1), new Vector2(16, -16), new Vector2(540, 600), new Color(0.035f, 0.065f, 0.09f, 0.96f));
-            GameObject accent = Panel("Accent", taskPanel.transform, new Vector2(0, 1), Vector2.zero, new Vector2(4, 600), new Color(0.31f, 0.91f, 0.94f));
-            accent.GetComponent<Image>().raycastTarget = false;
-            RectTransform accentRect = (RectTransform)accent.transform;
-            accentRect.anchorMin = Vector2.zero; accentRect.anchorMax = new Vector2(0, 1); accentRect.pivot = new Vector2(0, 0.5f);
-            accentRect.offsetMin = Vector2.zero; accentRect.offsetMax = new Vector2(4, 0);
-            RectTransform taskContent = ScrollContent(taskPanel.transform, 6);
-            taskText = TextItem("TaskText", taskContent, "任務", 26, TextAnchor.MiddleLeft); taskText.fontStyle = FontStyle.Bold; Height(taskText.gameObject, 38);
-            Text mission = TextItem("Mission", taskContent, "尋找淨化設備零件", 20, TextAnchor.MiddleLeft); mission.fontStyle = FontStyle.Bold; Height(mission.gameObject, 32);
-            taskProgress = TextItem("Progress", taskContent, "", 22, TextAnchor.MiddleLeft); taskProgress.fontStyle = FontStyle.Bold; taskProgress.color = new Color(0.31f, 0.91f, 0.94f); Height(taskProgress.gameObject, 34);
-            for (int i = 0; i < taskRows.Length; i++)
-            {
-                GameObject row = new GameObject("TaskRow" + i, typeof(RectTransform), typeof(Image)); row.transform.SetParent(taskContent, false);
-                row.GetComponent<Image>().color = new Color(0.11f, 0.17f, 0.21f, 0.98f); row.GetComponent<Image>().raycastTarget = false; Height(row, 60);
-                taskRows[i] = TextItem("Label", row.transform, "", 19, TextAnchor.MiddleLeft); Stretch(taskRows[i].rectTransform, 10);
-            }
-            taskHintTitle = TextItem("HintTitle", taskContent, "目前線索", 18, TextAnchor.MiddleLeft); Height(taskHintTitle.gameObject, 28);
-            GameObject hintBox = new GameObject("HintBox", typeof(RectTransform), typeof(Image)); hintBox.transform.SetParent(taskContent, false);
-            hintBox.GetComponent<Image>().color = new Color(0.08f, 0.23f, 0.27f, 0.98f); hintBox.GetComponent<Image>().raycastTarget = false; Height(hintBox, 85);
-            taskHint = TextItem("Hint", hintBox.transform, "", 18, TextAnchor.UpperLeft); Stretch(taskHint.rectTransform, 10);
-            Text closeHint = TextItem("CloseHint", taskContent, "再按 P 關閉任務表", 18, TextAnchor.MiddleLeft); Height(closeHint.gameObject, 28);
 
             puzzleBackdrop = FullscreenBackdrop("PuzzleBackdrop", root, 0.75f);
             puzzlePanel = Panel("PuzzlePanel", root, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(720, 640), new Color(0.22f, 0.22f, 0.22f, 0.95f));
@@ -142,16 +118,7 @@ namespace C3TreasurePuzzle
             completeText = TextItem("CompletionText", completeContent, "", 18, TextAnchor.UpperLeft); Height(completeText.gameObject, 275);
             ButtonItem("Restart", completeContent, "重新開始本關卡", () => completion.RestartLevel()).GetComponent<LayoutElement>().preferredHeight = 48;
             ButtonItem("Selection", completeContent, "返回 M6 開發驗證選關入口", () => completion.ReturnToSelection()).GetComponent<LayoutElement>().preferredHeight = 48;
-            puzzlePanel.SetActive(false); puzzleBackdrop.SetActive(false); taskPanel.SetActive(false); completionPanel.SetActive(false); completionBackdrop.SetActive(false);
-        }
-
-        // The task sheet may occupy more than 44% of a small Game view; keep its
-        // actual edges on screen and let the scroll viewport handle extra height.
-        private static Vector2 CalculateTaskPanelSize(int width, int height)
-        {
-            float scale = Mathf.Clamp(Mathf.Min(width / 1920f, height / 1080f), 0.8f, 1.2f);
-            return new Vector2(Mathf.Max(0f, Mathf.Min(540f * scale, width - 32f * scale)),
-                Mathf.Max(0f, Mathf.Min(600f * scale, height - 32f * scale)));
+            puzzlePanel.SetActive(false); puzzleBackdrop.SetActive(false); completionPanel.SetActive(false); completionBackdrop.SetActive(false);
         }
 
         private void Update()
@@ -159,25 +126,21 @@ namespace C3TreasurePuzzle
             if (!console || !hud || !completion || !interactor || !puzzle) return;
             bool showCompletion = completion.Visible;
             bool showPuzzle = console.PanelOpen && !showCompletion;
-            bool showTask = hud.TaskSheetOpen && !showCompletion && !showPuzzle;
-            puzzlePanel.SetActive(showPuzzle); puzzleBackdrop.SetActive(showPuzzle); completionPanel.SetActive(showCompletion); completionBackdrop.SetActive(showCompletion); taskPanel.SetActive(showTask);
+            puzzlePanel.SetActive(showPuzzle); puzzleBackdrop.SetActive(showPuzzle); completionPanel.SetActive(showCompletion); completionBackdrop.SetActive(showCompletion);
             RectTransform puzzleRect = (RectTransform)puzzlePanel.transform;
             puzzleRect.sizeDelta = new Vector2(Mathf.Min(720, Screen.width - 24), Mathf.Min(640, Screen.height - 24));
             float margin = Mathf.Min(20f, Mathf.Min(Screen.width, Screen.height) * 0.04f);
             ((RectTransform)completionPanel.transform).sizeDelta = new Vector2(Screen.width - 2 * margin, Screen.height - 2 * margin);
             float scale = Mathf.Clamp(Mathf.Min(Screen.width / 1920f, Screen.height / 1080f), 0.8f, 1.2f);
-            RectTransform taskRect = (RectTransform)taskPanel.transform;
-            taskRect.anchoredPosition = new Vector2(16 * scale, -16 * scale);
-            taskRect.sizeDelta = CalculateTaskPanelSize(Screen.width, Screen.height);
             RectTransform compactRect = (RectTransform)compactPanel.transform;
-            compactRect.anchoredPosition = new Vector2(16 * scale, -16 * scale); compactRect.sizeDelta = new Vector2(82 * scale, 40 * scale);
+            compactRect.anchoredPosition = new Vector2(16 * scale, -220 * scale); compactRect.sizeDelta = new Vector2(100 * scale, 40 * scale);
             compactTask.fontSize = Mathf.RoundToInt(18 * scale);
             compactPanel.GetComponent<Image>().color = hud.CollectionFeedbackActive ? new Color(0.10f, 0.32f, 0.20f, 0.86f) : new Color(0.035f, 0.065f, 0.09f, 0.72f);
             var input = PlayerInputService.Instance;
             bool gameplay = input == null || input.Context == PlayerInputContext.Gameplay;
-            bool showAim = gameplay && !showPuzzle && !showCompletion && !showTask && PlayerCursor.LockState == CursorLockMode.Locked;
+            bool showAim = gameplay && !showPuzzle && !showCompletion && PlayerCursor.LockState == CursorLockMode.Locked;
             crosshair.SetActive(showAim);
-            compactPanel.SetActive(gameplay && !showPuzzle && !showCompletion && !showTask);
+            compactPanel.SetActive(hud.CollectionFeedbackActive && gameplay && !showPuzzle && !showCompletion);
             notice.text = showPuzzle || showCompletion ? "" : console.NoticeText;
             C3Interactable target = showAim ? interactor.CurrentTarget : null;
             promptBackdrop.SetActive(target != null);
@@ -189,44 +152,6 @@ namespace C3TreasurePuzzle
                 target is EcoEnergyPickup ? target.DisplayName + "  [裝備武器後靠近]" :
                 target.DisplayName + "  [" + key + "] " +
                 (target is C3CollectiblePart || target is EcoQuantumWorldPickup || target is EcoMaterialWorldPickup ? "拾取" : "互動");
-            if (showTask)
-            {
-                PlayerPauseMenu menu = interactor.GetComponent<PlayerPauseMenu>();
-                var journal = menu != null ? menu.Journal : null;
-                taskProgress.text = journal == null ? "" : "任務進度  " + journal.CompletedCount + "/" + journal.TotalCount;
-                float textWidth = Mathf.Max(40f, taskRect.sizeDelta.x - 32f); // viewport 6px, row 10px each side
-                bool widthChanged = !Mathf.Approximately(lastTaskTextWidth, textWidth);
-                int rowFont = Mathf.Clamp(Mathf.RoundToInt(19f * scale), 13, 19);
-                int hintFont = Mathf.Clamp(Mathf.RoundToInt(18f * scale), 13, 18);
-                taskProgress.fontSize = Mathf.Clamp(Mathf.RoundToInt(22f * scale), 16, 22);
-                for (int i = 0; i < taskRows.Length; i++)
-                {
-                    bool hasTask = journal != null && i < journal.Tasks.Count;
-                    taskRows[i].transform.parent.gameObject.SetActive(hasTask);
-                    if (!hasTask) continue;
-                    PlayerTaskItem task = journal.Tasks[i];
-                    string rowText = task.title + "：" + (task.completed ? "已完成" : "進行中") + "\n" + task.description;
-                    if (widthChanged || taskRows[i].text != rowText || taskRows[i].fontSize != rowFont)
-                    {
-                        taskRows[i].text = rowText;
-                        taskRows[i].fontSize = rowFont;
-                        FitTaskBlock(taskRows[i], textWidth, 20f * scale, 52f * scale);
-                    }
-                    taskRows[i].color = task.completed ? new Color(0.67f, 1f, 0.77f) : new Color(1f, 0.84f, 0.52f);
-                }
-                taskHintTitle.text = journal != null && journal.CompletedCount >= 3 ? "下一步" : "目前線索";
-                string hintText = hud.GuidanceText;
-                string storyGuidance = C3StoryV2Hooks.TaskGuidance?.Invoke();
-                if (!completion.Visible && !string.IsNullOrEmpty(storyGuidance))
-                    hintText += "\n\n" + storyGuidance;
-                if (widthChanged || taskHint.text != hintText || taskHint.fontSize != hintFont)
-                {
-                    taskHint.text = hintText;
-                    taskHint.fontSize = hintFont;
-                    FitTaskBlock(taskHint, textWidth, 20f * scale, 72f * scale);
-                }
-                lastTaskTextWidth = textWidth;
-            }
             if (showCompletion)
                 completeText.text = "零件收集結果：" + completion.PartsText +
                     "\n解謎嘗試次數：" + completion.PuzzleAttempts + "\n本次關卡遊玩時間：" +
@@ -260,7 +185,7 @@ namespace C3TreasurePuzzle
 
         private void LateUpdate()
         {
-            if(crosshairText)crosshairText.enabled=!EcoQuantumWeaponView.HolographicAimActive;
+            if (crosshairText) crosshairText.enabled = !EcoQuantumWeaponView.HolographicAimActive;
             if (!puzzlePanel || !puzzlePanel.activeSelf || !puzzleControlsRow.gameObject.activeSelf) return;
             float width = puzzleControlsRow.rect.width;
             float buttonWidth = (width - 20f) / 3f;
@@ -300,17 +225,6 @@ namespace C3TreasurePuzzle
             text.color = Color.white; text.alignment = alignment; text.horizontalOverflow = HorizontalWrapMode.Wrap;
             text.verticalOverflow = VerticalWrapMode.Overflow; text.resizeTextForBestFit = false;
             text.raycastTarget = false; return text;
-        }
-
-        // Measure at the current panel width instead of relying on the previous
-        // frame's stretched RectTransform. VerticalLayoutGroup then sizes each row.
-        private static void FitTaskBlock(Text label, float width, float padding, float minimumHeight)
-        {
-            if (!label || !label.font) return;
-            TextGenerationSettings settings = label.GetGenerationSettings(new Vector2(Mathf.Max(40f, width), 0f));
-            float preferred = label.cachedTextGeneratorForLayout.GetPreferredHeight(label.text, settings) / label.pixelsPerUnit;
-            LayoutElement layout = label.transform.parent.GetComponent<LayoutElement>();
-            if (layout) layout.preferredHeight = Mathf.Max(minimumHeight, Mathf.Ceil(preferred + padding));
         }
 
         private static void Height(GameObject go, float height) { go.AddComponent<LayoutElement>().preferredHeight = height; }

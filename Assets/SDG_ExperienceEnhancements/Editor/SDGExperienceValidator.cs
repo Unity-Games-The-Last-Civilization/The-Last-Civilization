@@ -18,7 +18,6 @@ namespace SDGAdventure.Experience.Editor
             if (File.Exists(report)) File.Delete(report);
             string[] scenes = {
                 SDGExperienceBootstrap.Level01Path,
-                SDGExperienceBootstrap.Level02Path,
                 SDGExperienceBootstrap.Level04Path
             };
             foreach (string path in scenes)
@@ -56,8 +55,7 @@ namespace SDGAdventure.Experience.Editor
                          "Compile=OK\n" +
                          "ScenePaths=" + string.Join(",",scenes) + "\n" +
                          "Level01=hand-held clamp/shovel visual models and tool action animations (original interactions unchanged)\n" +
-                         "Level02=objective tutorial shown at runtime, F1 help\n" +
-                         "Level04=Boss HP top overlay, minimum 30 HP at sceneLoaded before Start, 3 AI speed phases, recycling tutorial\n" +
+                         "Level04=Boss HP top overlay, minimum 30 HP at sceneLoaded before Start, 3 AI speed phases\n" +
                          "ScenesModified=NO\n" +
                          "UnityPlayModeVerified=NO\n";
             File.WriteAllText(report, result);

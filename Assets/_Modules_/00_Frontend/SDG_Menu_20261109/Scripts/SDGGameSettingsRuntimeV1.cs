@@ -17,6 +17,7 @@ namespace SDGAdventure.FrontEnd
         public float music = .8f;
         public float effects = 1f;
         public float ui = 1f;
+        public bool useAlternateMenuMusic;
         public AudioVolumes Audio => new AudioVolumes(master, music, ui, effects);
         public bool fullscreen = true;
         public int width;
@@ -31,6 +32,7 @@ namespace SDGAdventure.FrontEnd
     public sealed class SDGGameSettingsRuntimeV1 : MonoBehaviour
     {
         const string P = "SDG_Settings_V1_";
+        const string MenuMusicKey = P + "MenuMusic";
         public const string AutoSaveKey = "SDG_SP_AutoEnabled";
         static SDGGameSettingsRuntimeV1 instance;
         static bool inverted;
@@ -120,6 +122,7 @@ namespace SDGAdventure.FrontEnd
             s.music = audio.music;
             s.effects = audio.effects;
             s.ui = audio.ui;
+            s.useAlternateMenuMusic = LoadMenuMusicSelection();
             s.fullscreen = PlayerPrefs.GetInt(P + "Fullscreen", Screen.fullScreen ? 1 : 0) != 0;
             s.width = PlayerPrefs.GetInt(P + "Width", 0);
             s.height = PlayerPrefs.GetInt(P + "Height", 0);
@@ -129,10 +132,18 @@ namespace SDGAdventure.FrontEnd
             s.autoSave = ReadOwnerAutoSave();
             return s;
         }
-        public static void SaveAndApply(SDGSettingsDataV1 s)
+        internal static bool LoadMenuMusicSelection() => PlayerPrefs.GetInt(MenuMusicKey, 0) == 1;
+
+        public static void SaveAndApply(SDGSettingsDataV1 s) => SaveAndApply(s, false);
+
+        internal static void SaveAndApply(SDGSettingsDataV1 s, bool saveMenuMusic)
         {
             if (s == null) throw new ArgumentNullException(nameof(s));
             SharedAudioSettings.Save(s.Audio);
+            if (saveMenuMusic)
+                PlayerPrefs.SetInt(MenuMusicKey, s.useAlternateMenuMusic ? 1 : 0);
+            else
+                s.useAlternateMenuMusic = LoadMenuMusicSelection();
             PlayerPrefs.SetInt(P + "Fullscreen", s.fullscreen ? 1 : 0);
             PlayerPrefs.SetInt(P + "Width", Mathf.Max(0, s.width));
             PlayerPrefs.SetInt(P + "Height", Mathf.Max(0, s.height));

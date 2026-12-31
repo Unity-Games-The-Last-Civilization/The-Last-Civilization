@@ -131,9 +131,17 @@ namespace SDGAdventure.SharedPlayer
             view.ShowPause(this);
         }
 
+        public bool TasksEnabled => LevelUISettings.For(gameObject.scene)?.enableTaskJournalUI != false;
+
+        private void LateUpdate()
+        {
+            if (State == PlayerMenuState.Tasks && !TasksEnabled) CloseTasks();
+        }
+
         public void OpenTasks()
         {
             if (State != PlayerMenuState.Playing || input == null || (canOpen != null && !canOpen())) return;
+            if (!TasksEnabled) return;
             tasksOpenedFromPause = false;
             EnterUi(PlayerMenuState.Tasks);
             ShowTasks();
@@ -142,6 +150,7 @@ namespace SDGAdventure.SharedPlayer
         public void OpenTasksFromPause()
         {
             if (State != PlayerMenuState.Paused) return;
+            if (!TasksEnabled) return;
             tasksOpenedFromPause = true;
             State = PlayerMenuState.Tasks;
             ShowTasks();

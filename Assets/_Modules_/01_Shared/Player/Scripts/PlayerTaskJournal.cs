@@ -35,6 +35,7 @@ namespace SDGAdventure.SharedPlayer
         public IReadOnlyList<PlayerTaskItem> Tasks => tasks;
         public int CompletedCount { get; private set; }
         public int TotalCount => tasks.Count;
+        public Func<string> Guidance { get; set; }
         public event Action Changed;
         // Semantic notifications are independent of the existing UI refresh event.
         public static event Action<PlayerTaskJournal, bool, bool> ProgressChanged;
