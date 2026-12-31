@@ -171,7 +171,7 @@ namespace C3TreasurePuzzle
             else if(weaponOwner==owner)weaponOwner=null;
         }
 
-        public Transform PrepareWeaponAnchor(Vector3 flatForward,float adsBlend)
+        public Transform PrepareWeaponAnchor(Vector3 flatForward,float adsBlend,bool calibratedImported=false)
         {
             if(!isActiveAndEnabled || !body || !chest || !weaponAnchor)return null;
             flatForward=Vector3.ProjectOnPlane(flatForward,Vector3.up).normalized;
@@ -181,8 +181,28 @@ namespace C3TreasurePuzzle
             Vector3 offset=right*Mathf.Lerp(.22f,.20f,adsBlend)+
                 Vector3.up*(prone?.22f:Mathf.Lerp(.17f,.185f,adsBlend))+
                 flatForward*Mathf.Lerp(.35f,.32f,adsBlend);
+            if(calibratedImported)
+                offset=right*Mathf.Lerp(.11f,.09f,adsBlend)+
+                    Vector3.up*(prone?.22f:Mathf.Lerp(.17f,.185f,adsBlend))+
+                    flatForward*Mathf.Lerp(.30f,.28f,adsBlend);
             weaponAnchor.SetPositionAndRotation(chest.position+offset,Quaternion.LookRotation(flatForward));
             return weaponAnchor;
+        }
+
+        // Fit the visual anchor to both existing arm chains; no motor or aim changes.
+        public Vector3 FitWeaponAnchor(Vector3 position,Quaternion rotation,float scale,Vector3 primary,Vector3 support)
+        {
+            if(!rightArm || !leftArm)return position;
+            Vector3 rightOffset=rotation*(primary*scale),leftOffset=rotation*(support*scale);
+            float reach=UpperArmLength+ForearmLength-.025f;
+            for(int i=0;i<5;i++)
+            {
+                Vector3 rightDelta=position+rightOffset-rightArm.position;
+                if(rightDelta.magnitude>reach)position-=rightDelta.normalized*(rightDelta.magnitude-reach);
+                Vector3 leftDelta=position+leftOffset-leftArm.position;
+                if(leftDelta.magnitude>reach)position-=leftDelta.normalized*(leftDelta.magnitude-reach);
+            }
+            return position;
         }
 
         public void ApplyWeaponHands(EcoQuantumWeaponView owner,Transform primary,Transform support)

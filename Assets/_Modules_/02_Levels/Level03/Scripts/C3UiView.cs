@@ -18,7 +18,7 @@ namespace C3TreasurePuzzle
         internal bool ShowCompass => crosshair && crosshair.activeInHierarchy;
         private GameObject puzzlePanel, completionPanel, crosshair, compactPanel, puzzleBackdrop, completionBackdrop;
         private GameObject promptBackdrop;
-        private Text prompt, compactTask, notice, puzzleTitle, puzzleClue, puzzleOrder, puzzleFeedback, completeText;
+        private Text prompt, compactTask, notice, puzzleTitle, puzzleClue, puzzleOrder, puzzleFeedback, completeText, crosshairText;
         private RectTransform puzzleControlsRow;
         private readonly Button[] choices = new Button[3];
         private Button confirm, retry, activate, cancelActivation, presentation;
@@ -71,6 +71,7 @@ namespace C3TreasurePuzzle
             Text cross = TextItem("Crosshair", root, "+", 26, TextAnchor.MiddleCenter);
             SetRect(cross.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, 0), new Vector2(40, 40));
             crosshair = cross.gameObject;
+            crosshairText = cross;
             promptBackdrop = Panel("InteractionPromptBacking", root,
                 new Vector2(0.5f, 0.5f), new Vector2(0, -52),
                 new Vector2(480, 44), new Color(0.04f, 0.08f, 0.10f, 0.83f));
@@ -184,6 +185,7 @@ namespace C3TreasurePuzzle
 
         private void LateUpdate()
         {
+            if (crosshairText) crosshairText.enabled = !EcoQuantumWeaponView.HolographicAimActive;
             if (!puzzlePanel || !puzzlePanel.activeSelf || !puzzleControlsRow.gameObject.activeSelf) return;
             float width = puzzleControlsRow.rect.width;
             float buttonWidth = (width - 20f) / 3f;

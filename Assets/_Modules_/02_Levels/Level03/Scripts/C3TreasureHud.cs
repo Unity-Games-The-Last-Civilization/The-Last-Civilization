@@ -52,10 +52,15 @@ namespace C3TreasurePuzzle
                 Input.GetKeyDown(KeyCode.P)) ToggleTaskSheet();
         }
 
-        public void OpenTaskSheet() => taskSheetOpen = true;
+        public void OpenTaskSheet()
+        {
+            if (!taskSheetOpen) C3LevelAudio.PlaySharedButton();
+            taskSheetOpen = true;
+        }
 
         public void CloseTaskSheet()
         {
+            if (taskSheetOpen) C3LevelAudio.PlaySharedButton();
             taskSheetOpen = false;
         }
 
