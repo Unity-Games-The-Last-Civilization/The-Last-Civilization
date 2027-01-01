@@ -4,7 +4,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// 大型回收桶：只收特殊箱，收進去後箱子消失。光明箱讓環境永久亮一階；探測箱讓導航指向一個隨機星星箱。
+/// 大型回收桶：只收特殊箱，收進去後箱子消失。光明箱讓環境亮一階：開場四周不亮，全部投入後回到完整亮度；探測箱讓導航指向一個隨機星星箱。
 /// 桶身是實心碰撞體，普通箱與星星箱進不去。已收的箱子以「停用」記錄，所以現有存檔就能還原進度。
 /// </summary>
 public sealed class Level02RecycleBin : MonoBehaviour
@@ -28,9 +28,14 @@ public sealed class Level02RecycleBin : MonoBehaviour
     private Level02StarGuide guide;
     private MaterialPropertyBlock block;
     private AudioClip correctSound, wrongSound;
-    private Color darkAmbient;
-    private float shownLevel, readyAt, rejectUntil;
+    private readonly List<GlowSlot> glowSlots = new List<GlowSlot>();
+    private MaterialPropertyBlock glowBlock;
+    private Color fullAmbientBase;
+    private float shownLevel = -1f, readyAt, rejectUntil;
     private int lightCount;
+
+    private struct GlowSlot { public Renderer Target; public int Index; public float FullGlow; }
+    private static readonly int GlowId = Shader.PropertyToID("_Glow");
 
     public int Level => Mathf.Min(lightCount, maxLevel);
 
@@ -41,6 +46,8 @@ public sealed class Level02RecycleBin : MonoBehaviour
         guide = gameObject.AddComponent<Level02StarGuide>();
         guide.Initialize(platform);
         block = new MaterialPropertyBlock();
+        FindGlowSlots();
+        ShowGlow(0f);
         correctSound = Resources.Load<AudioClip>("FactorySounds/PlatformCorrect");
         wrongSound = Resources.Load<AudioClip>("FactorySounds/PlatformWrong");
         // 等關卡的黑暗設定與存檔還原先完成，才能記錄正確的原始亮度。
@@ -109,26 +116,63 @@ public sealed class Level02RecycleBin : MonoBehaviour
 
     private void CountCollected()
     {
+        // 每次重新計數，讀檔後亮度才會和實際投入的數量一致。
+        int lights = 0;
         foreach (Level02SpecialBox box in boxes)
         {
-            if (box == null || box.gameObject.activeSelf || !collected.Add(box)) continue;
-            if (box.Kind == Level02SpecialKind.Light) lightCount++;
-            else guide.AddRequest();
+            if (box == null || box.gameObject.activeSelf) continue;
+            if (box.Kind == Level02SpecialKind.Light) lights++;
+            else if (collected.Add(box)) guide.AddRequest();
         }
+        lightCount = lights;
     }
 
     private void UpdateBrightness()
     {
-        if (Mathf.Approximately(shownLevel, Level)) return;
-        if (shownLevel <= 0f) darkAmbient = RenderSettings.ambientLight;
-        shownLevel = Mathf.MoveTowards(shownLevel, Level, Time.deltaTime * 1.5f);
+        if (shownLevel < 0f)
+        {
+            // 第一次：記下關卡原本的環境光，並直接跳到讀檔後的階數。
+            fullAmbientBase = RenderSettings.ambientLight;
+            shownLevel = Level;
+        }
+        else if (Mathf.Approximately(shownLevel, Level)) return;
+        else shownLevel = Mathf.MoveTowards(shownLevel, Level, Time.deltaTime * 1.5f);
+
+        // 0 階完全不亮；滿階等於原本的環境光加上全部光明箱。
         float add = brightnessPerBox * shownLevel;
-        Color ambient = darkAmbient + new Color(add, add, add * 0.95f, 0f);
+        Color ambient = fullAmbientBase * (shownLevel / maxLevel) + new Color(add, add, add * 0.95f, 0f);
+        ambient.a = 1f;
         var probe = new SphericalHarmonicsL2();
         probe.AddAmbientLight(ambient.linear);
         RenderSettings.ambientMode = AmbientMode.Flat;
         RenderSettings.ambientLight = ambient;
         RenderSettings.ambientProbe = probe;
+        ShowGlow(shownLevel / maxLevel);
+    }
+
+    // 牆面與地板的青藍燈條；滿階亮度就是材質上的 Cyan Line Glow。
+    private void FindGlowSlots()
+    {
+        glowBlock = new MaterialPropertyBlock();
+        foreach (MeshRenderer target in FindObjectsByType<MeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            Material[] materials = target.sharedMaterials;
+            for (int i = 0; i < materials.Length; i++)
+                if (materials[i] != null && materials[i].HasProperty(GlowId))
+                    glowSlots.Add(new GlowSlot { Target = target, Index = i, FullGlow = materials[i].GetFloat(GlowId) });
+        }
+    }
+
+    // 用 PropertyBlock 調整，不會改到材質檔。
+    private void ShowGlow(float amount)
+    {
+        foreach (GlowSlot slot in glowSlots)
+        {
+            if (slot.Target == null) continue;
+            slot.Target.GetPropertyBlock(glowBlock, slot.Index);
+            glowBlock.SetFloat(GlowId, slot.FullGlow * amount);
+            slot.Target.SetPropertyBlock(glowBlock, slot.Index);
+        }
     }
 
     private void ShowLights()
