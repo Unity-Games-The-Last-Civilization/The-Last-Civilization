@@ -4,7 +4,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// 大型回收桶：只收特殊箱，收進去後箱子消失。光明箱讓環境亮一階：開場四周不亮，全部投入後回到完整亮度；探測箱讓導航指向一個隨機星星箱。
+/// 大型循環桶：只收特殊箱，收進去後箱子消失。環保箱讓環境亮一階：開場四周不亮，全部投入後回到完整亮度；回收箱讓導航指向一個隨機星星箱。
 /// 桶身是實心碰撞體，普通箱與星星箱進不去。已收的箱子以「停用」記錄，所以現有存檔就能還原進度。
 /// </summary>
 public sealed class Level02RecycleBin : MonoBehaviour
@@ -138,7 +138,7 @@ public sealed class Level02RecycleBin : MonoBehaviour
         else if (Mathf.Approximately(shownLevel, Level)) return;
         else shownLevel = Mathf.MoveTowards(shownLevel, Level, Time.deltaTime * 1.5f);
 
-        // 0 階完全不亮；滿階等於原本的環境光加上全部光明箱。
+        // 0 階完全不亮；滿階等於原本的環境光加上全部環保箱。
         float add = brightnessPerBox * shownLevel;
         Color ambient = fullAmbientBase * (shownLevel / maxLevel) + new Color(add, add, add * 0.95f, 0f);
         ambient.a = 1f;

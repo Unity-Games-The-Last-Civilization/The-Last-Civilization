@@ -142,10 +142,10 @@ public sealed class StarDetectorMap : MonoBehaviour, IPlayerInteractable
 
         CreateText("Title", panel, "箱子說明", 34, Color.white,
             new Vector2(700f, 50f), new Vector2(0f, 290f), TextAnchor.MiddleCenter);
-        AddRow(0, "TapeSide", "普通箱", "沒有特殊作用，也不能放進回收桶。", new Color(0.86f, 0.80f, 0.70f));
+        AddRow(0, "TapeSide", "普通箱", "沒有特殊作用，也不能放進循環桶。", new Color(0.86f, 0.80f, 0.70f));
         AddRow(1, "StarSide", "星星箱", "全部放上星星平台，就能開啟出口鐵捲門。", new Color(1f, 0.82f, 0.25f));
-        AddRow(2, "LightMark", "光明箱", "放進回收桶，環境會變亮一階，最多 5 階。", new Color(1f, 0.95f, 0.62f));
-        AddRow(3, "DetectorMark", "探測箱", "放進回收桶，會用 ◇ 標出一個隨機星星箱的位置。\n按 F2 可隱藏或顯示 ◇。", new Color(0.47f, 1f, 0.81f));
+        AddRow(2, "LightMark", "環保箱", "放進循環桶，環境會變亮一階，最多 5 階。", new Color(1f, 0.95f, 0.62f));
+        AddRow(3, "DetectorMark", "回收箱", "放進循環桶，會用 ◇ 標出一個隨機星星箱的位置。\n按 F2 可隱藏或顯示 ◇。", new Color(0.47f, 1f, 0.81f));
         CreateText("Instructions", panel, "互動鍵 / Esc 關閉", 20, new Color(0.75f, 0.82f, 0.82f),
             new Vector2(700f, 32f), new Vector2(0f, -299f), TextAnchor.MiddleCenter);
         root.SetActive(false);
@@ -171,7 +171,7 @@ public sealed class StarDetectorMap : MonoBehaviour, IPlayerInteractable
             new Vector2(550f, 66f), new Vector2(60f, -21f), TextAnchor.MiddleLeft);
     }
 
-    // 直接取用場景內箱子的貼圖，說明圖案就會與實際箱子一致；已投入回收桶的箱子是停用狀態，也要一併搜尋。
+    // 直接取用場景內箱子的貼圖，說明圖案就會與實際箱子一致；已投入循環桶的箱子是停用狀態，也要一併搜尋。
     private static Texture FindBoxTexture(string textureName)
     {
         foreach (MeshRenderer candidate in FindObjectsByType<MeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))

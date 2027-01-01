@@ -13,8 +13,12 @@ namespace SDGAdventure.SharedPlayer
         [SerializeField, Min(0.5f)] private float boxPickupDistance = 3.5f;
         [SerializeField] private LayerMask raycastLayers = ~0;
         [SerializeField, Min(0.5f)] private float boxHoldDistance = 1.3f;
-        // 箱子拿在手上的高度（公尺，相對畫面中央）：負數較低，正數較高。
+        // 箱子拿在手上的外觀高度（公尺，相對畫面中央）：負數較低，正數較高。
+        // 碰撞位置維持在畫面中央，才不會卡在下面或地上的箱子。
         [SerializeField, Range(-1f, 1f)] private float boxHoldHeight = -0.4f;
+        // 箱子拿在手上的外觀大小：1 是原本大小，0.5 是一半。碰撞範圍不變，放下時才不會卡進牆或其他箱子。
+        [SerializeField, Range(0.2f, 1f)] private float boxHoldScale = 0.5f;
+        [SerializeField, Min(0f)] private float boxShrinkTime = 0.15f;
         [SerializeField, Min(0.05f)] private float boxRotationDegreesPerPixel = 0.45f;
         [SerializeField, Min(1f)] private float boxCarrySpeed = 12f;
         [SerializeField, Min(90f)] private float boxTurnSpeed = 1200f;
@@ -63,6 +67,12 @@ namespace SDGAdventure.SharedPlayer
         private bool escapedBoxPile;
         private Vector3 pickupPosition;
         private Quaternion pickupRotation;
+        private Transform heldView;
+        private float heldViewBlend;
+        private InputAction rotateAction;
+        private bool lookLocked;
+        private int lastRotateFrame = -10;
+        private readonly List<Renderer> hiddenRenderers = new List<Renderer>();
 
         public string Prompt { get; private set; }
         public IPlayerInteractable CurrentTarget => target;
@@ -76,11 +86,27 @@ namespace SDGAdventure.SharedPlayer
         public int SavePreviousCollisionMode => (int)previousCollisionMode;
         public bool[] SavePreviousPlayerIgnores => previousPlayerCollisionIgnored == null
             ? null : (bool[])previousPlayerCollisionIgnored.Clone();
-        public bool SuppressLook => IsRotatingHeldBox;
+        public bool SuppressLook => IsRotatingHeldBox ||
+            (lookLocked && (RotateButtonHeld || Time.frameCount - lastRotateFrame <= 1));
         public bool IsRotatingHeldBox => heldBox != null && input != null &&
             input.Context == PlayerInputContext.Gameplay &&
             PlayerCursor.LockState == CursorLockMode.Locked &&
-            Mouse.current != null && input.SecondaryHeld;
+            Mouse.current != null && RotateButtonHeld;
+        // 除了動作狀態，也直接看綁定的按鍵有沒有按著，避免漏判時鏡頭跟著轉。
+        private bool RotateButtonHeld
+        {
+            get
+            {
+                if (input == null || input.Context != PlayerInputContext.Gameplay) return false;
+                if (input.SecondaryHeld) return true;
+                if (rotateAction == null && input.Actions != null)
+                    rotateAction = input.Actions.FindAction("Gameplay/ScanAim");
+                if (rotateAction == null) return false;
+                foreach (InputControl control in rotateAction.controls)
+                    if (control is UnityEngine.InputSystem.Controls.ButtonControl button && button.isPressed) return true;
+                return false;
+            }
+        }
         public void SetCamera(Camera value) => playerCamera = value;
 
         private void Awake()
@@ -110,19 +136,44 @@ namespace SDGAdventure.SharedPlayer
 
         private void Update()
         {
+            UpdateLookLock();
             RefreshTarget();
             string key = input != null && input.Keybindings != null
                 ? input.Keybindings.BindingDisplay("Gameplay", "Interact", 0) : "F";
             string rotate = heldBox != null && input != null && input.Keybindings != null
-                ? input.Keybindings.BindingDisplay("Gameplay", "ScanAim", 0) : "右鍵";
+                ? MouseButtonText(input.Keybindings.BindingDisplay("Gameplay", "ScanAim", 0)) : "滑鼠右鍵";
             string prompt = heldBox != null ? "放下箱子  |  按住 " + rotate + " 移動滑鼠旋轉" : boxTarget != null ? "拿起箱子" :
                 target != null ? target.Prompt : "";
             Prompt = string.IsNullOrEmpty(prompt) ? "" : prompt + "  [" + key + "]";
         }
 
+        // 轉箱子時鎖住鏡頭，直到放開按鍵的下一個畫面：
+        // 放開的瞬間累積的滑鼠移動、或箱子中途掉落，都不會讓鏡頭突然轉走。
+        private void UpdateLookLock()
+        {
+            if (IsRotatingHeldBox) lookLocked = true;
+            if (!lookLocked) return;
+            if (RotateButtonHeld) lastRotateFrame = Time.frameCount;
+            else if (Time.frameCount - lastRotateFrame > 1) lookLocked = false;
+        }
+
+        // 按鍵跟著設定走，只把滑鼠按鍵的英文縮寫換成中文。
+        private static string MouseButtonText(string display)
+        {
+            switch (display)
+            {
+                case "LMB": return "滑鼠左鍵";
+                case "RMB": return "滑鼠右鍵";
+                case "MMB": return "滑鼠中鍵";
+                default: return display;
+            }
+        }
+
         private void LateUpdate()
         {
-            if (heldBox == null || playerCamera == null) return;
+            if (heldBox == null) { HideHeldView(); return; }
+            UpdateHeldView();
+            if (playerCamera == null) return;
             if (IsRotatingHeldBox)
             {
                 Vector2 delta = Mouse.current.delta.ReadValue() * boxRotationDegreesPerPixel;
@@ -161,6 +212,8 @@ namespace SDGAdventure.SharedPlayer
             Vector3 towardBox = ShapeCenter(heldBox.position, heldBox.rotation) - playerCenter;
             float distance = towardBox.magnitude;
             if (distance < 0.1f) return false;
+            Vector3 half = ShapeHalfExtents();
+            float heldBottom = playerCenter.y + towardBox.y - Mathf.Min(half.x, half.y, half.z);
             int count = Physics.RaycastNonAlloc(playerCenter, towardBox / distance,
                 carryCastHits, distance - 0.05f, ~0, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < count; i++)
@@ -170,7 +223,8 @@ namespace SDGAdventure.SharedPlayer
                     hit.transform.IsChildOf(heldBox.transform)) continue;
                 Rigidbody body = hit.attachedRigidbody;
                 if (body == null) body = hit.GetComponentInParent<Rigidbody>();
-                if (IsBoxBody(body)) return true;
+                // 墊在手上箱子下面的箱子不算擋住，否則疊高的箱子一拿起來就會掉。
+                if (IsBoxBody(body) && hit.bounds.max.y > heldBottom + 0.05f) return true;
             }
             return count == carryCastHits.Length;
         }
@@ -324,7 +378,67 @@ namespace SDGAdventure.SharedPlayer
             blockedByBoxFor = 0f;
             target = null;
             boxTarget = null;
+            ShowHeldView();
             return true;
+        }
+
+        // 手上顯示的是縮小的外觀複本，真正的箱子只是暫時不畫出來，
+        // 所以物理、存檔與放下後的大小都維持原樣。
+        private void ShowHeldView()
+        {
+            HideHeldView();
+            heldView = new GameObject("HeldBoxView").transform;
+            heldViewBlend = 0f;
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(
+                heldView.gameObject, heldBox.gameObject.scene);
+            PlaceHeldView();
+            foreach (MeshRenderer source in heldBox.GetComponentsInChildren<MeshRenderer>())
+            {
+                MeshFilter filter = source.GetComponent<MeshFilter>();
+                if (!source.enabled || source.forceRenderingOff || filter == null) continue;
+                var part = new GameObject("Part");
+                part.layer = source.gameObject.layer;
+                part.transform.SetPositionAndRotation(source.transform.position, source.transform.rotation);
+                part.transform.localScale = source.transform.lossyScale;
+                part.transform.SetParent(heldView, true);
+                part.AddComponent<MeshFilter>().sharedMesh = filter.sharedMesh;
+                MeshRenderer copy = part.AddComponent<MeshRenderer>();
+                copy.sharedMaterials = source.sharedMaterials;
+                copy.shadowCastingMode = source.shadowCastingMode;
+                copy.receiveShadows = source.receiveShadows;
+                copy.lightProbeUsage = source.lightProbeUsage;
+                copy.reflectionProbeUsage = source.reflectionProbeUsage;
+                copy.renderingLayerMask = source.renderingLayerMask;
+                source.forceRenderingOff = true;
+                hiddenRenderers.Add(source);
+            }
+        }
+
+        private void PlaceHeldView()
+        {
+            Transform box = heldBox.transform;
+            Vector3 center = ShapeCenter(box.position, box.rotation);
+            if (playerCamera != null)
+                center += playerCamera.transform.up * (boxHoldHeight * heldViewBlend);
+            heldView.SetPositionAndRotation(center, box.rotation);
+        }
+
+        private void UpdateHeldView()
+        {
+            if (heldView == null) return;
+            heldViewBlend = boxShrinkTime <= 0f ? 1f : Mathf.MoveTowards(
+                heldViewBlend, 1f, Time.deltaTime / boxShrinkTime);
+            heldView.localScale = Vector3.one * Mathf.Lerp(1f, boxHoldScale, heldViewBlend);
+            PlaceHeldView();
+        }
+
+        private void HideHeldView()
+        {
+            foreach (Renderer source in hiddenRenderers)
+                if (source != null) source.forceRenderingOff = false;
+            hiddenRenderers.Clear();
+            if (heldView != null) Destroy(heldView.gameObject);
+            heldView = null;
         }
 
         // Called ONLY after the scene's Rigidbody pose has been restored, while
@@ -397,8 +511,7 @@ namespace SDGAdventure.SharedPlayer
                 Vector3.Distance(playerCamera.transform.position,
                     transform.position + Vector3.up * 1.25f) + 1.1f) : boxHoldDistance;
             Vector3 center = playerCamera.transform.position +
-                playerCamera.transform.forward * distance +
-                playerCamera.transform.up * boxHoldHeight;
+                playerCamera.transform.forward * distance;
             Vector3 localOffset = Vector3.Scale(heldCenterLocal, heldBox.transform.lossyScale);
             return center - rotation * localOffset;
         }
@@ -450,32 +563,29 @@ namespace SDGAdventure.SharedPlayer
             Rigidbody body = heldBox;
             Quaternion rotation = Quaternion.RotateTowards(body.rotation, heldDesiredRotation,
                 boxTurnSpeed * Time.fixedDeltaTime);
-            Vector3 position = Vector3.MoveTowards(body.position, heldDesiredPosition,
-                boxCarrySpeed * Time.fixedDeltaTime);
             Vector3 fromCenter = ShapeCenter(body.position, body.rotation);
-            Vector3 toCenter = ShapeCenter(position, rotation);
-            Vector3 travel = toCenter - fromCenter;
-            if (travel.sqrMagnitude > 0.000001f)
-            {
-                float length = travel.magnitude;
-                int count = Physics.BoxCastNonAlloc(fromCenter, ShapeHalfExtents(),
-                    travel / length, carryCastHits, body.rotation, length, ~0,
-                    QueryTriggerInteraction.Ignore);
-                float nearest = length;
-                for (int i = 0; i < count; i++)
-                {
-                    if (!BlocksCarriedBox(carryCastHits[i].collider)) continue;
-                    nearest = Mathf.Min(nearest, carryCastHits[i].distance);
-                }
-                if (nearest < length)
-                    position = Vector3.Lerp(body.position, position,
-                        Mathf.Clamp01((nearest - 0.02f) / length));
-            }
+            Vector3 step = Vector3.MoveTowards(fromCenter,
+                ShapeCenter(heldDesiredPosition, heldDesiredRotation),
+                boxCarrySpeed * Time.fixedDeltaTime) - fromCenter;
+            // 直線被擋住時，改成先水平滑開，再上下移動；
+            // 疊在上面的箱子才能從下面的箱子上滑出來。
+            Vector3 center = fromCenter + SweepHeldBox(fromCenter, step, body.rotation);
+            Vector3 rest = fromCenter + step - center;
+            // 往上被擋住代表上面還壓著箱子，要先移開上面的，所以不滑出。
+            if (step.y <= 0f)
+                center += SweepHeldBox(center, new Vector3(rest.x, 0f, rest.z), body.rotation);
+            center += SweepHeldBox(center, new Vector3(0f, rest.y, 0f), body.rotation);
 
+            Vector3 position = PivotFor(center, rotation);
             if (!PoseIsClear(position, rotation))
             {
-                if (PoseIsClear(position, body.rotation)) rotation = body.rotation;
-                else if (PoseIsClear(body.position, rotation)) position = body.position;
+                if (PoseIsClear(PivotFor(center, body.rotation), body.rotation))
+                {
+                    rotation = body.rotation;
+                    position = PivotFor(center, rotation);
+                }
+                else if (PoseIsClear(PivotFor(fromCenter, rotation), rotation))
+                    position = PivotFor(fromCenter, rotation);
                 else { position = body.position; rotation = body.rotation; }
             }
             if (!escapedBoxPile && IsClearOfOtherBoxes(position, rotation))
@@ -485,6 +595,26 @@ namespace SDGAdventure.SharedPlayer
             }
             body.MovePosition(position);
             body.MoveRotation(rotation);
+        }
+
+        // 回傳箱子沿著 travel 方向實際能走的位移，碰到東西前會停下。
+        private Vector3 SweepHeldBox(Vector3 center, Vector3 travel, Quaternion rotation)
+        {
+            float length = travel.magnitude;
+            if (length < 0.001f) return Vector3.zero;
+            int count = Physics.BoxCastNonAlloc(center, ShapeHalfExtents(), travel / length,
+                carryCastHits, rotation, length, ~0, QueryTriggerInteraction.Ignore);
+            float nearest = length;
+            for (int i = 0; i < count; i++)
+                if (BlocksCarriedBox(carryCastHits[i].collider))
+                    nearest = Mathf.Min(nearest, carryCastHits[i].distance);
+            return nearest < length
+                ? travel * Mathf.Clamp01((nearest - 0.02f) / length) : travel;
+        }
+
+        private Vector3 PivotFor(Vector3 center, Quaternion rotation)
+        {
+            return center - rotation * Vector3.Scale(heldCenterLocal, heldBox.transform.lossyScale);
         }
 
         private Vector3 ShapeCenter(Vector3 position, Quaternion rotation)
@@ -533,6 +663,7 @@ namespace SDGAdventure.SharedPlayer
 
         private void ReleaseHeldBox(bool playSound)
         {
+            HideHeldView();
             if (heldBox == null) return;
             Rigidbody body = heldBox;
             if (!escapedBoxPile && !IsClearOfOtherBoxes(body.position, body.rotation))
