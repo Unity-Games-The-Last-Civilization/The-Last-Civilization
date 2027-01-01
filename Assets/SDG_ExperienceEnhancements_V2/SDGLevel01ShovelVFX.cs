@@ -48,7 +48,8 @@ namespace SDGAdventure.ExperienceV2
             }
             if (activeCamera == null || shovel == null || !shovel.gameObject.activeInHierarchy) return;
             if (Time.timeScale <= 0f || Cursor.lockState != CursorLockMode.Locked) return;
-            if (Mouse.current == null || !Mouse.current.leftButton.wasPressedThisFrame) return;
+            var input = SDGAdventure.SharedPlayer.PlayerInputService.Instance;
+            if (input != null ? !input.PrimaryPressed : Mouse.current == null || !Mouse.current.leftButton.wasPressedThisFrame) return;
             if (Time.time - lastStrike < 0.55f) return;
             lastStrike = Time.time;
             StartCoroutine(ImpactAtShovelPeak());

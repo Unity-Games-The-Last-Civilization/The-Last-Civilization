@@ -10,11 +10,11 @@ namespace C3TreasurePuzzle
         [SerializeField] private C3TreasureProgress progress;
         [SerializeField] private C3PuzzleState puzzle;
         [SerializeField] private C3DeviceState device;
-        private bool visible;
+        private bool visible = false;
         private bool restarting;
         private static C3CompletionScreen active;
         public bool Visible => visible;
-        public static bool BlocksGameplayInputThisFrame => active != null && active.visible;
+        public static bool BlocksGameplayInputThisFrame => C3ExitTrigger.TransitionActive || (active != null && active.visible);
         public string PartsText => progress == null ? "0/3" : progress.CollectedCount + "/" + C3TreasureProgress.RequiredCount;
         public int PuzzleAttempts => puzzle == null ? 0 : puzzle.SubmissionCount;
         public float PlaySeconds => device == null ? 0f : device.ElapsedSeconds;
@@ -34,25 +34,13 @@ namespace C3TreasurePuzzle
             if (device == null) device = GetComponent<C3DeviceState>();
         }
 
-        private void OnEnable()
-        {
-            if (device != null) device.Completed += Show;
-        }
-
         private void OnDisable()
         {
-            if (device != null) device.Completed -= Show;
             if (active == this) active = null;
         }
 
-        public void Show()
-        {
-            if (visible || device == null || !device.LevelCompleted) return;
-            visible = true;
-            active = this;
-            PlayerCursor.LockState = CursorLockMode.None;
-            Cursor.visible = true;
-        }
+        // The legacy panel remains available to the UI layout, but never opens on completion.
+        public void Show() { }
 
         public void RestartLevel()
         {
@@ -66,13 +54,6 @@ namespace C3TreasurePuzzle
                 restarting = false;
                 Debug.LogError("C3 restart failed: " + error);
             }
-        }
-
-        public void ContinueToNext()
-        {
-            if (!visible || restarting || ModuleCoordinator.Instance == null) return;
-            if (!ModuleCoordinator.Instance.TryLaunchNext(out string error))
-                Debug.LogWarning("C3 next level unavailable: " + error);
         }
 
         public void ReturnToSelection()

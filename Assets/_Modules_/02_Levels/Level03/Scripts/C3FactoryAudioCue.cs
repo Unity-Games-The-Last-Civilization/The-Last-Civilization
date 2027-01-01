@@ -1,3 +1,4 @@
+using SDGAdventure.FrontEnd;
 using UnityEngine;
 
 namespace C3TreasurePuzzle
@@ -25,7 +26,11 @@ namespace C3TreasurePuzzle
 
         private void PlayActivation()
         {
-            if (source != null && source.clip != null) source.Play();
+            if (source != null && !SDGSaveProgressRuntimeV1.IsRestoringWorld)
+            {
+                C3LevelAudio.ConfigureSceneCue(source,"FactoryActivation");
+                if(source.clip)source.Play();
+            }
         }
     }
 }

@@ -6,6 +6,9 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class Level02HeadlampController : MonoBehaviour
 {
+    [Tooltip("頭燈強度；原本是 2，數字越小越暗。")]
+    [SerializeField, Range(0f, 4f)] private float lampIntensity = 0.8f;
+
     private Transform player;
     private Transform head;
     private PlayerInputService input;
@@ -29,6 +32,7 @@ public sealed class Level02HeadlampController : MonoBehaviour
         Vector3 direction = boundCamera.transform.forward;
         headlamp.transform.position = head.position + head.up * 0.08f + direction * 0.22f;
         headlamp.transform.rotation = Quaternion.LookRotation(direction, boundCamera.transform.up);
+        headlamp.intensity = lampIntensity;
         headlamp.enabled = lampEnabled;
     }
 
@@ -51,7 +55,7 @@ public sealed class Level02HeadlampController : MonoBehaviour
         headlamp.type = LightType.Spot;
         headlamp.range = 15f;
         headlamp.spotAngle = 65f;
-        headlamp.intensity = 2f;
+        headlamp.intensity = lampIntensity;
         headlamp.color = new Color(1f, 0.94f, 0.82f);
         headlamp.shadows = LightShadows.None;
         headlamp.enabled = lampEnabled;

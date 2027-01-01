@@ -57,39 +57,9 @@ namespace SDG.Cinematics.EditorTools
                 else messages.Add("LEVEL " + level.levelNumber + ": OK -> " + level.scenePath);
             }
             string summary = failures == 0 ? "PASS: 7 MP4 files and all 4 level mappings are ready." :
-                "CHECK REQUIRED: " + failures + " problem(s). Set the level scene paths before building EXE.";
+                "CHECK REQUIRED: " + failures + " problem(s). Check the retained archive files and scene mappings.";
             Debug.Log("[SDG Cinematics] " + summary + "\n" + string.Join("\n", messages.ToArray()));
             EditorUtility.DisplayDialog("SDG Cinematics - Validation", summary + "\n\nDetails are in Unity Console.", "OK");
-        }
-
-        [MenuItem("Tools/SDG Cinematics/Enable Editor Play Preview")]
-        public static void EnablePreview()
-        {
-            EditorPrefs.SetBool("SDG.Cinematics.EditorPreview", true);
-            Debug.Log("[SDG Cinematics] Preview ON. Enter Play Mode from the main-menu scene to test startup video.");
-        }
-
-        [MenuItem("Tools/SDG Cinematics/Disable Editor Play Preview")]
-        public static void DisablePreview()
-        {
-            EditorPrefs.SetBool("SDG.Cinematics.EditorPreview", false);
-            Debug.Log("[SDG Cinematics] Preview OFF. Play Mode tests remain unaffected.");
-        }
-
-        // The *first* import only: fill unambiguous scene mappings. No other assets are edited.
-        [InitializeOnLoadMethod]
-        private static void DetectOnFirstImport()
-        {
-            EditorApplication.delayCall += () =>
-            {
-                if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-                SDGCinematicSettings settings = SDGCinematicSettings.Load();
-                if (settings == null || settings.levels == null) return;
-                if (settings.levels.All(l => l != null && !string.IsNullOrEmpty(l.scenePath))) return;
-                string report = Detect(settings);
-                WriteConfig(settings);
-                Debug.Log("[SDG Cinematics] First import: " + report.Replace('\n', ' '));
-            };
         }
 
         private static string Detect(SDGCinematicSettings settings)
@@ -146,11 +116,8 @@ namespace SDG.Cinematics.EditorTools
         private void OnGUI()
         {
             if (data == null) { if (GUILayout.Button("Reload")) Reload(); return; }
-            EditorGUILayout.LabelField("SDG Adventure: Recycle - Safe Cinematic Setup", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("The playable menu is not replaced. Select the actual enabled Build Settings scene for each level. Changes affect only SDGCinematics/config.json.", MessageType.Info);
-            data.enableStartup = EditorGUILayout.Toggle("Enable opening sequence", data.enableStartup);
-            data.enableLevels = EditorGUILayout.Toggle("Enable level introductions", data.enableLevels);
-            data.skipWithSpace = EditorGUILayout.Toggle("Space skips current clip", data.skipWithSpace);
+            EditorGUILayout.LabelField("SDG Adventure: Recycle - Cinematics Archive", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Playback has been retired. These tools manage only the retained SDGCinematics archive mappings.", MessageType.Info);
             EditorGUILayout.Space();
             foreach (SDGCinematicLevel level in data.levels ?? new SDGCinematicLevel[0])
             {
@@ -170,7 +137,7 @@ namespace SDG.Cinematics.EditorTools
             }
             if (GUILayout.Button("Validate", GUILayout.Height(30))) Validate();
             EditorGUILayout.EndHorizontal();
-            EditorGUILayout.HelpBox(string.IsNullOrEmpty(report) ? "Preview: Tools > SDG Cinematics > Enable Editor Play Preview" : report, MessageType.None);
+            EditorGUILayout.HelpBox(string.IsNullOrEmpty(report) ? "Archived mappings and MP4 files are kept for reference." : report, MessageType.None);
         }
     }
 }

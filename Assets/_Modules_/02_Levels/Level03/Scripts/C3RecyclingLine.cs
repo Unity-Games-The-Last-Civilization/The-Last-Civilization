@@ -24,12 +24,21 @@ namespace C3TreasurePuzzle
         public string[] sourceIds;
         public Vector3 position;
         public Quaternion rotation = Quaternion.identity;
+        public float travel;
     }
 
     [Serializable]
     public sealed class SDGC3ProductionCheckpointR1
     {
         public int schema = 1;
+        public int simulationMask;
+        public bool hasPipeTime;
+        public long lastPipeMilliseconds;
+        public long bestPipeMilliseconds;
+        // Schema 2 also records the active, player-started nine-piece run.
+        public C3RawCheckpoint[] activeRaw;
+        public float[] pressElapsed;
+        public float releaseClock;
         public string runId;
         public bool supplied;
         public float elapsedSeconds;
@@ -40,7 +49,7 @@ namespace C3TreasurePuzzle
     }
 
     [DisallowMultipleComponent]
-    public sealed class C3RecyclingLine : MonoBehaviour
+    public sealed partial class C3RecyclingLine : MonoBehaviour
     {
         public const int UnitsPerBale=3;
         public const int BalesPerMachineCapacity=3;
@@ -268,6 +277,22 @@ namespace C3TreasurePuzzle
             LastPresentation!=null?LastPresentation.State:PresentationState.None;
         public bool FirstProductionCollected => records.Count==9 && batches.Count==3 &&
             records.All(r=>r.ProcessingComplete && r.Counted && r.State==C3MaterialState.Collected) && batches.All(b=>b.Collected);
+        internal bool CanStartProduction => device && device.FactoryState == C3FactoryState.Running &&
+            device.HiddenQuestUnlocked && !supplied && useFiniteTestSupply && records.Count == 0;
+
+        internal bool TryStartProduction(C3PuzzleConsole console)
+        {
+            if (!CanStartProduction || !console || !console.AuthorizesPresentation(this,device)) return false;
+            var runtime=EcoAdventureRuntime.Instance;
+            if (!runtime || runtime.RecyclingReceiptCount+9>EcoAdventureRuntime.RecyclingReceiptCapacity) return false;
+            for (int i=0;i<9;i++)
+                if (runtime.HasRecyclingReceipt("DEMO-"+runId+"-"+i)) return false;
+            supplied=true;
+            for (int i=0;i<9;i++)
+                TrySupply("DEMO-"+runId+"-"+i, i%3==0 ? EcoRecycleCargo.Kind.Plastic :
+                    i%3==1 ? EcoRecycleCargo.Kind.Metal : EcoRecycleCargo.Kind.Paper);
+            return true;
+        }
         public bool CanStartPresentation => isActiveAndEnabled && device && device.FactoryState==C3FactoryState.Running &&
             FirstProductionCollected && presentation==null && !C3CompletionScreen.BlocksGameplayInputThisFrame;
         public string PresentationProgress
@@ -277,6 +302,8 @@ namespace C3TreasurePuzzle
                 if (presentation!=null) return "展示進行中：進料 "+presentation.Records.Count(r=>r.State!=C3MaterialState.Spawned)+
                     "/9，加工 "+presentation.Batches.Count+"/3，收集 "+presentation.Batches.Count(b=>b.Collected)+"/3。";
                 if (!device || device.FactoryState!=C3FactoryState.Running) return "工廠尚未進入運作狀態。";
+                if (!supplied && !device.HiddenQuestUnlocked) return "工廠供電正常。產線尚未開放。";
+                if (CanStartProduction) return "產線已就緒，可投入九件原料。";
                 if (!FirstProductionCollected) return "請等待第一次正式加工及三件成品收集完成。";
                 if (LastPresentation!=null && LastPresentation.State==PresentationState.Failed) return "展示已停止，可再次播放。";
                 return LastPresentation!=null && LastPresentation.State==PresentationState.Completed?"展示已完成，可再次播放。":"可開始產線展示。";
@@ -328,6 +355,7 @@ namespace C3TreasurePuzzle
         {
             if (device) device.Completed-=CancelPresentation;
             CancelPresentation();
+            C3LevelAudio.ClearRecyclingAudio();
         }
         private bool CanAccept(string id,EcoRecycleCargo.Kind kind)
         {
@@ -395,18 +423,30 @@ namespace C3TreasurePuzzle
             if ((int)next!=(int)record.State+1) throw new InvalidOperationException("Invalid material transition "+record.State+" -> "+next);
             record.State=next; record.History.Add(next);
         }
-        private void Update() => AdvanceSimulation(Time.deltaTime);
+        private void Update()
+        {
+            AdvanceSimulation(Time.deltaTime);
+            RecyclingSession session = presentation ?? official;
+            bool producing = IsOperational && session.Records.Any(record => record.State != C3MaterialState.Collected);
+            var belt = geometry.MainBelt;
+            bool beltsRunning = producing || (device && device.FactoryState == C3FactoryState.Running);
+            C3LevelAudio.SetRecyclingConveyor(beltsRunning, belt.Start.position, belt.End.position);
+            for (int lane = 0; lane < session.Work.Length; lane++)
+            {
+                var lower = geometry.Machines[lane].Outfeed;
+                C3LevelAudio.SetRecyclingLowerConveyor(lane, beltsRunning, lower.Start.position,
+                    geometry.Machines[lane].CollectionBed.End.position);
+                MachineWork machine = session.Work[lane];
+                C3LevelAudio.UpdateRecyclingPress(lane, geometry.Machines[lane].Tray.position,
+                    producing && machine.Processing && machine.Elapsed < ProcessingSeconds,
+                    machine.Elapsed, ProcessingSeconds);
+            }
+        }
         public void AdvanceSimulation(float dt)
         {
             if (!gameObject.activeInHierarchy || !IsOperational || Time.timeScale<=0f || dt<=0f || float.IsNaN(dt) || float.IsInfinity(dt)) return;
             // Bound integration even after a long frame; never jump through stages.
             dt=Mathf.Min(dt,.25f);
-            if (!supplied && useFiniteTestSupply && device.FactoryState==C3FactoryState.Running)
-            {
-                supplied=true;
-                for (int i=0;i<9;i++) TrySupply("DEMO-"+runId+"-"+i,
-                    i%3==0?EcoRecycleCargo.Kind.Plastic:i%3==1?EcoRecycleCargo.Kind.Metal:EcoRecycleCargo.Kind.Paper);
-            }
             if (presentation!=null)
             {
                 if (device.FactoryState!=C3FactoryState.Running) { CancelPresentation(); return; }
@@ -452,8 +492,18 @@ namespace C3TreasurePuzzle
             }
             foreach (MaterialRecord record in alreadyDiverting)
             {
+                float before = record.Distance;
                 MoveRaw(record,Mathf.Min(record.Path.Length,record.Distance+TransportSpeed*dt),TransportSpeed*dt);
-                if (record.Distance>=record.Path.Length-.0001f) Transition(record,C3MaterialState.MachineInput);
+                // The hopper ends at the classification-box intake, before the
+                // later internal ramp and press bed. A distance crossing is a
+                // one-shot event and naturally respects restored checkpoints.
+                int lane = record.TargetMachine;
+                var model = geometry.Machines[lane];
+                float binContact = model.Chute.Length + model.HopperDrop.Length;
+                if (before < binContact && record.Distance >= binContact)
+                    C3LevelAudio.PlayRecyclingImpact(lane, model.Intake.position, "02_Bin_Drop");
+                if (record.Distance>=record.Path.Length-.0001f)
+                    Transition(record,C3MaterialState.MachineInput);
             }
             for (int lane=0;lane<work.Length;lane++)
             {
@@ -486,12 +536,16 @@ namespace C3TreasurePuzzle
             int slot=Array.FindIndex(machine.Slots,r=>r==null);
             if (slot<0) return;
             machine.Slots[slot]=record; record.Slot=slot;
+            SetDiversionPath(record,slot);
+            record.Distance=0f; Transition(record,C3MaterialState.Diverting); PlaceRaw(record);
+        }
+        private void SetDiversionPath(MaterialRecord record,int slot)
+        {
             C3RecyclingLineGeometry.Machine model=geometry.Machines[record.TargetMachine];
             record.Path=new TransportPath {EntranceNormal=geometry.MainBelt.Normal};
             foreach (C3ConveyorSection section in model.InputSections) record.Path.Add(section);
             record.Path.Legs.Add(new Leg {A=model.ReceivingBed.End.position,
                 B=model.Tray.position+new Vector3((slot-1)*.32f,0f,-.2f),Support=model.ProcessBed});
-            record.Distance=0f; Transition(record,C3MaterialState.Diverting); PlaceRaw(record);
         }
         private void TickMachines(RecyclingSession session,float dt)
         {
@@ -584,8 +638,16 @@ namespace C3TreasurePuzzle
             {
                 if (batch.Collected) continue;
                 int segment;
+                float previousDistance = batch.Distance;
                 batch.Distance=batch.Path.Move(batch.Product,batch.Distance,
                     Mathf.Min(batch.Path.Length,batch.Distance+2f*dt),2f*dt,0f,ProductSize,out segment);
+                int lane = MachineIndex(batch.MaterialType);
+                var model = geometry.Machines[lane];
+                // Discharge bed precedes the actual sloping exit. Play the
+                // mechanical eject cue when the bale enters that descent.
+                float dischargeEdge = model.DischargeBed.Length;
+                if (previousDistance < dischargeEdge && batch.Distance >= dischargeEdge)
+                    C3LevelAudio.PlayRecyclingImpact(lane, model.DischargeBed.End.position, "04_Bale_Eject");
                 batch.CurrentRouteSegment=segment;
                 MaterialRecord[] source=session.Records.Where(r=>r.BatchId==batch.BatchId).ToArray();
                 foreach (MaterialRecord record in source) record.CurrentRouteSegment=segment;
@@ -593,16 +655,21 @@ namespace C3TreasurePuzzle
                 {
                     batch.OutputReached=true;
                     foreach (MaterialRecord record in source) Transition(record,C3MaterialState.Outfeeding);
+                    C3LevelAudio.PlayRecyclingImpact(lane, model.Output.position, "05_Bale_Lower_Land");
                 }
                 if (batch.Distance<batch.Path.Length-.0001f) continue;
                 batch.Collected=true;
                 foreach (MaterialRecord record in source) Transition(record,C3MaterialState.Collected);
+                // The last path leg has already placed the bale in its actual
+                // collection slot (including outer-slot offsets).
+                C3LevelAudio.PlayRecyclingImpact(lane, batch.Product.position, "06_Bale_Collection_Impact");
                 BoxCollider collider=batch.Product.gameObject.AddComponent<BoxCollider>(); collider.size=ProductSize;
             }
         }
         internal bool TryStartPresentation(C3PuzzleConsole console)
         {
             if (!CanStartPresentation || !console || !console.AuthorizesPresentation(this,device)) return false;
+            C3LevelAudio.ClearRecyclingAudio();
             string id="PRESENTATION-"+Guid.NewGuid().ToString("N");
             Transform root=new GameObject("P22_PRESENTATION_"+id).transform; root.SetParent(geometry.BuildRoot,false);
             presentation=new RecyclingSession(id,true,root);
@@ -637,6 +704,7 @@ namespace C3TreasurePuzzle
             RecyclingSession session=presentation;
             if (session==null) return;
             presentation=null;
+            C3LevelAudio.ClearRecyclingAudio(state == PresentationState.Completed);
             try
             {
                 LastPresentation=new PresentationResult {
@@ -677,30 +745,37 @@ namespace C3TreasurePuzzle
                 }
             }
         }
-        // R1 supports only a fully settled official checkpoint. No in-flight belt,
-        // machine, presentation, or pending receipt is silently approximated.
+        // Keep the R1 settled format. Only the nine-piece official run has a live checkpoint.
         public SDGC3ProductionCheckpointR1 CaptureCompletedCheckpointR1()
         {
+            bool activeRun = supplied && device && device.HiddenQuestUnlocked && records.Count == 9 &&
+                !FirstProductionCollected && work.All(m => m.Prepared == null) &&
+                records.All(r => r.Cargo && r.Cargo.lineOwned);
             if (!isActiveAndEnabled || !geometry || !visuals || !cargoRoot || !device ||
-                presentation != null || records.Count > 27 || batches.Count > 9 ||
+                presentation != null || (!activeRun && (records.Count > 27 || batches.Count > 9 ||
                 records.Count != batches.Count * UnitsPerBale ||
                 accepted.Count != records.Count ||
                 work.Any(m => m.Processing || m.Prepared != null || m.Slots.Any(r => r != null)) ||
                 records.Any(r => !r.Cargo || !r.Cargo.processed || !r.Cargo.lineOwned ||
                     !r.Counted || !r.ProcessingComplete || !r.ProductCreated ||
                     r.State != C3MaterialState.Collected) ||
-                batches.Any(b => !b.Product || !b.Collected || !b.OutputReached))
+                batches.Any(b => !b.Product || !b.Collected || !b.OutputReached))))
                 throw new InvalidOperationException(
                     "第三關產線仍在運送或加工；請等待回收物完成加工且成品全部到位後再存檔。");
             var data = new SDGC3ProductionCheckpointR1
             {
                 runId = runId,
+                simulationMask = device.SimulationMask,
+                hasPipeTime = device.HasPipeTime,
+                lastPipeMilliseconds = device.LastPipeMilliseconds,
+                bestPipeMilliseconds = device.BestPipeMilliseconds,
                 supplied = supplied,
                 elapsedSeconds = official.ElapsedSeconds,
                 receiptsCommitted = official.ReceiptsCommitted,
                 lastCompletedKind = (int)lastCompleted
             };
-            foreach (MaterialRecord r in records)
+            if (activeRun) CaptureActiveRun(data);
+            foreach (MaterialRecord r in records.Where(r => r.Counted))
                 data.materials.Add(new SDGC3SavedMaterialR1
                 { id = r.MaterialId, kind = (int)r.MaterialType, batchId = r.BatchId });
             foreach (FinishedBatch b in batches)
@@ -708,7 +783,7 @@ namespace C3TreasurePuzzle
                 {
                     id = b.BatchId, kind = (int)b.MaterialType,
                     sourceIds = (string[])b.SourceMaterialIds.Clone(),
-                    position = b.Product.position, rotation = b.Product.rotation
+                    position = b.Product.position, rotation = b.Product.rotation, travel = b.Distance
                 });
             if (!ValidCompletedCheckpointR1(data))
                 throw new InvalidOperationException("第三關產線成品和收據對應不完整，拒絕存檔。");
@@ -717,7 +792,7 @@ namespace C3TreasurePuzzle
 
         public static bool ValidCompletedCheckpointR1(SDGC3ProductionCheckpointR1 data)
         {
-            if (data == null || data.schema != 1 || string.IsNullOrWhiteSpace(data.runId) ||
+            if (data == null || (data.schema != 1 && data.schema != 2) || data.simulationMask < 0 || data.simulationMask > 7 || string.IsNullOrWhiteSpace(data.runId) ||
                 data.runId.Length > 128 || data.materials == null || data.batches == null ||
                 data.materials.Count > 27 || data.batches.Count > 9 ||
                 data.materials.Count != data.batches.Count * UnitsPerBale ||
@@ -749,7 +824,8 @@ namespace C3TreasurePuzzle
                     if (string.IsNullOrEmpty(id) || !materials.TryGetValue(id, out SDGC3SavedMaterialR1 m) ||
                         m.batchId != b.id || m.kind != b.kind || !assigned.Add(id)) return false;
             }
-            return assigned.Count == materials.Count && data.receiptsCommitted == data.batches.Count;
+            return assigned.Count == materials.Count && data.receiptsCommitted == data.batches.Count &&
+                (data.schema == 1 || ValidActiveRun(data,materials));
         }
 
         public static bool CoveredByLedgerR1(SDGC3ProductionCheckpointR1 production, SDGC3ReceiptLedgerR1 ledger)
@@ -759,7 +835,9 @@ namespace C3TreasurePuzzle
             var materials = new HashSet<string>(ledger.materialIds, StringComparer.Ordinal);
             var batches = new HashSet<string>(ledger.batchIds, StringComparer.Ordinal);
             return production.materials.All(m => materials.Contains(m.id)) &&
-                production.batches.All(b => batches.Contains(b.id));
+                production.batches.All(b => batches.Contains(b.id)) &&
+                (production.schema != 2 || production.activeRaw.All(r =>
+                    materials.Contains(r.id) == (r.stage >= C3MaterialState.OutputReady)));
         }
 
         public void RestoreCompletedCheckpointR1(SDGC3ProductionCheckpointR1 data)
@@ -768,8 +846,15 @@ namespace C3TreasurePuzzle
                 official == null || records.Count != 0 || batches.Count != 0 ||
                 presentation != null || work.Any(m => m.Processing || m.Slots.Any(r => r != null)))
                 throw new InvalidOperationException("第三關產線還原狀態不相容，禁止不完整讀檔。");
+            device.RestoreSimulations(data.simulationMask);
+            device.RestorePipeTime(data.hasPipeTime, data.lastPipeMilliseconds, data.bestPipeMilliseconds);
             runId = data.runId;
             official = new RecyclingSession(runId, false, cargoRoot, records, batches, accepted, work);
+            if (data.schema == 2)
+            {
+                RestoreActiveRun(data);
+                return;
+            }
             foreach (SDGC3SavedMaterialR1 item in data.materials)
             {
                 CreateCargo(official, item.id, (EcoRecycleCargo.Kind)item.kind);

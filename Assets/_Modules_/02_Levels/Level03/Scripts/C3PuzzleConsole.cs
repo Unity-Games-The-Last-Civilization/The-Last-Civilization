@@ -29,12 +29,14 @@ namespace C3TreasurePuzzle
         private static bool ProductionInputAvailable => PlayerInputService.Instance==null ||
             PlayerInputService.Instance.Context==PlayerInputContext.Gameplay;
         public string ProductionStatus => ProductionLine?ProductionLine.PresentationProgress:"產線尚未就緒。";
+        public bool InitialProduction => ProductionLine && !ProductionLine.FirstProductionCollected;
         public bool CanStartPresentation => panelOpen && Mode==ConsoleMode.ProductionControl && ProductionInputAvailable &&
-            Time.timeScale>0f && ProductionLine && ProductionLine.CanStartPresentation;
+            Time.timeScale>0f && ProductionLine && (ProductionLine.CanStartProduction || ProductionLine.CanStartPresentation);
         public string Feedback => feedback;
         public string NoticeText => !panelOpen && Time.unscaledTime < noticeUntil ? feedback : "";
         public IReadOnlyList<C3ProcessingStep> Selection => selection;
-        public static bool BlocksGameplayInputThisFrame => activePanel != null || closedFrame == Time.frameCount;
+        public static bool BlocksGameplayInputThisFrame => activePanel != null || closedFrame == Time.frameCount ||
+            C3StoryV2Hooks.PanelBlocksInput?.Invoke() == true;
 
         public void Configure(C3TreasureProgress owner, C3PuzzleState state)
         {
@@ -62,6 +64,7 @@ namespace C3TreasurePuzzle
             {
                 feedback = "零件尚未收齊：" + MissingParts();
                 noticeUntil = Time.unscaledTime + 4f;
+                C3LevelAudio.Play("Error", true);
                 return;
             }
             OpenPanel();
@@ -78,6 +81,7 @@ namespace C3TreasurePuzzle
             {
                 feedback = "請先持有保險絲、控制晶片及過濾模組，再提交控制台。";
                 noticeUntil = Time.unscaledTime + 4f;
+                C3LevelAudio.Play("Error", true);
                 return false;
             }
             selection.Clear();
@@ -90,13 +94,17 @@ namespace C3TreasurePuzzle
             panelOpen = true;
             PlayerCursor.LockState = CursorLockMode.None;
             Cursor.visible = true;
+            C3LevelAudio.Play("UIClick", true);
             return true;
         }
 
-        public void ClosePanel()
+        public void ClosePanel() => ClosePanelCore(true);
+
+        private void ClosePanelCore(bool playClick)
         {
             if (!panelOpen) return;
             panelOpen = false;
+            if (playClick) C3LevelAudio.Play("UIClick", true);
             if (activePanel == this) activePanel = null;
             closedFrame = Time.frameCount;
             if (C3CompletionScreen.BlocksGameplayInputThisFrame || (device && device.LevelCompleted))
@@ -115,6 +123,7 @@ namespace C3TreasurePuzzle
                 step < C3ProcessingStep.Sorting || step > C3ProcessingStep.PollutionTreatment ||
                 selection.Contains(step)) return false;
             selection.Add(step);
+            C3LevelAudio.Play("UIClick", true);
             feedback = "已選擇 " + selection.Count + "/3 個步驟。";
             return true;
         }
@@ -124,6 +133,7 @@ namespace C3TreasurePuzzle
             if (!panelOpen || Mode!=ConsoleMode.Puzzle || device.IsActivated || puzzle.PuzzleSolved) return;
             selection.Clear();
             feedback = "已清除順序，請重新選擇。";
+            C3LevelAudio.Play("UIClick", true);
         }
 
         public bool Confirm()
@@ -132,9 +142,11 @@ namespace C3TreasurePuzzle
             if (selection.Count != 3)
             {
                 feedback = "請先選滿三個處理步驟。";
+                C3LevelAudio.Play("Error", true);
                 return false;
             }
             bool correct = puzzle.SubmitAnswer(selection.ToArray());
+            C3LevelAudio.Play(correct ? "Confirm" : "Error", true);
             if (correct)
             {
                 // Stay in the same control-panel session. C3UiView sees this state
@@ -154,7 +166,7 @@ namespace C3TreasurePuzzle
         public bool ConfirmActivation()
         {
             if (!panelOpen || Mode!=ConsoleMode.Activation || device == null || device.Phase != C3DevicePhase.ReadyToActivate) return false;
-            ClosePanel();
+            ClosePanelCore(false);
             return device.TryActivate();
         }
         internal bool AuthorizesPresentation(C3RecyclingLine line,C3DeviceState owner)
@@ -162,8 +174,15 @@ namespace C3TreasurePuzzle
                 device==owner && ProductionLine==line && ProductionInputAvailable && Time.timeScale>0f && !C3CompletionScreen.BlocksGameplayInputThisFrame;
         public bool StartPresentation()
         {
-            if (!CanStartPresentation || !ProductionLine.TryStartPresentation(this)) return false;
-            ClosePanel(); return true;
+            if (!CanStartPresentation) return false;
+            if (!(InitialProduction ? ProductionLine.TryStartProduction(this) : ProductionLine.TryStartPresentation(this)))
+            {
+                C3LevelAudio.Play("Error", true);
+                return false;
+            }
+            ClosePanelCore(false);
+            C3LevelAudio.Play("Relay");
+            return true;
         }
 
         public string MissingParts()

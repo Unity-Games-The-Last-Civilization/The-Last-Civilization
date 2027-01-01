@@ -5,6 +5,13 @@ using System.Collections;
 
 public class TreasureDetector : MonoBehaviour
 {
+    public struct ScanRecord
+    {
+        public Vector3 Position;
+        public float Distance;
+        public float Timestamp;
+    }
+
     [Header("UI 設定")]
     public TextMeshProUGUI distanceText; // 距離與任務進度提示框
 
@@ -17,20 +24,39 @@ public class TreasureDetector : MonoBehaviour
     [Header("外部腳本連結 (請將掛有 scanball 的球體拖進來)")]
     public scanball scanBallScript;       // 用來同步掃描球的冷卻與觸發狀態
 
-    [Header("順序寶物清單 (請依序將 1~10 個物件拖入)")]
+    [Header("順序寶物清單 (前9個為可挖掘材料：3液體/3金屬/3電路板，第10個改由合成取得電池)")]
     public List<Transform> targetBottles = new List<Transform>();
 
     [Header("紀錄設定")]
     private Vector3 recordedPosition;
-    private List<float> distanceHistory = new List<float>(); // 儲存最多 3 筆距離紀錄
+    private List<float> distanceHistory = new List<float>(); // 儲存最多 3 筆距離紀錄 (保留供測試與相容性使用)
+    private readonly List<ScanRecord> scanRecords = new List<ScanRecord>(); // 儲存最多 3 筆掃描座標與距離紀錄
     private const int maxHistoryCount = 3;
 
     public int CollectedCount => currentIndex;
     public int TotalCount => targetBottles.Count;
+    // 前 9 個為地面搜索材料（3 工業廢棄液體、3 金屬廢料、3 廢電路板），第 10 個電池改為合成獲得
+    public int SearchableCount => targetBottles.Count > 1 ? targetBottles.Count - 1 : targetBottles.Count;
+    public int CollectedSearchableCount => Mathf.Min(currentIndex, SearchableCount);
+    public IReadOnlyList<ScanRecord> ScanRecords => scanRecords;
+    public bool ManagedByVisualHud { get; set; }
     public event System.Action ProgressChanged;
-    private int currentIndex = 0;          // 目前要探測的寶物索引 (0 代表第 1 個)
+    public event System.Action ScanRecordsChanged;
+    private int currentIndex = 0;          // 目前要探測的寶物索引 (0~8 為 9 個材料，合成電池後變為 10)
     private bool isAnimating = false;      // 是否正在進行浮起動畫
     public bool IsAnimating => isAnimating;
+    private Level01AudioController audioController;
+
+    public string CurrentMaterialDisplayName
+    {
+        get
+        {
+            if (currentIndex < 3) return "工業廢棄液體";
+            if (currentIndex < 6) return "金屬廢料";
+            if (currentIndex < SearchableCount) return "廢電路板";
+            return "合成電池";
+        }
+    }
 
     void Start()
     {
@@ -39,12 +65,17 @@ public class TreasureDetector : MonoBehaviour
             scanBallScript = FindFirstObjectByType<scanball>();
         }
 
+        // 先建立末日環境、透明空氣牆與無盡延伸地板，再初始化小地圖與視覺化 HUD
+        Level01EnvironmentController.EnsureInstalled(gameObject.scene, transform);
+        Level01HudController.EnsureInstalled(this, scanBallScript);
+        audioController = Level01AudioController.GetOrCreate(gameObject.scene);
+
         UpdateDistanceUI();
     }
 
     void Update()
     {
-        // 1. 當按下 F 鍵時，嘗試挖起目前順序的物件
+        // 1. 當按下挖掘鍵時，嘗試挖起目前順序的材料（前 9 個）
         if (Level01Input.CanUseTools && Level01Input.PrimaryPressed)
         {
             TryDigUpBottle();
@@ -75,7 +106,7 @@ public class TreasureDetector : MonoBehaviour
     // 計算並新增一筆距離紀錄到清單中（最多保留 3 筆）
     void RecordNewDistance()
     {
-        if (currentIndex < targetBottles.Count && targetBottles[currentIndex] != null)
+        if (currentIndex < SearchableCount && targetBottles[currentIndex] != null)
         {
             Transform currentBottle = targetBottles[currentIndex];
             Vector3 bottlePos = currentBottle.position;
@@ -85,23 +116,35 @@ public class TreasureDetector : MonoBehaviour
 
             // 將新距離加入紀錄清單
             distanceHistory.Add(flatDistance);
+            scanRecords.Add(new ScanRecord
+            {
+                Position = recordedPosition,
+                Distance = flatDistance,
+                Timestamp = Time.time
+            });
 
             // 如果超過 3 筆，移除最舊的一筆（保持最多 3 筆）
             if (distanceHistory.Count > maxHistoryCount)
             {
                 distanceHistory.RemoveAt(0);
             }
+            if (scanRecords.Count > maxHistoryCount)
+            {
+                scanRecords.RemoveAt(0);
+            }
+
+            ScanRecordsChanged?.Invoke();
         }
     }
 
-    // 嘗試挖起物件
+    // 嘗試挖起物件（僅限前 9 個材料；第 10 個電池透過門口面板合成）
     void TryDigUpBottle()
     {
         if (isAnimating) return;
 
-        if (currentIndex >= targetBottles.Count)
+        if (currentIndex >= SearchableCount)
         {
-            Debug.Log("所有寶物都已經挖完了！");
+            Debug.Log("所有合成材料皆已蒐集完成，請前往門口旁的電池插入口合成電池！");
             return;
         }
 
@@ -113,14 +156,18 @@ public class TreasureDetector : MonoBehaviour
         Vector3 bottlePos = target.position;
         float flatDist = Mathf.Sqrt(Mathf.Pow(myPos.x - bottlePos.x, 2) + Mathf.Pow(myPos.z - bottlePos.z, 2));
 
-        // 檢查距離是否小於 interactDistance (2公尺)
+        if (audioController == null) audioController = Level01AudioController.GetOrCreate(gameObject.scene);
+
+        // 檢查距離是否小於 interactDistance
         if (flatDist > interactDistance)
         {
+            if (audioController != null) audioController.PlayDigMiss(myPos);
             Debug.Log($"【無法挖寶】距離太遠！XZ 平面實際距離為 {flatDist:F2}M (需小於 {interactDistance}M)");
             return;
         }
 
-        // 啟動平滑浮起與計時消失協程
+        // 播放挖掘命中音效並啟動平滑浮起與計時消失協程
+        if (audioController != null) audioController.PlayDigStrike(bottlePos);
         StartCoroutine(FloatAndDisappearSequence(target));
     }
 
@@ -131,6 +178,9 @@ public class TreasureDetector : MonoBehaviour
 
         Vector3 startPos = targetBottle.position;
         Vector3 endPos = new Vector3(startPos.x, targetHeight, startPos.z);
+
+        if (audioController == null) audioController = Level01AudioController.GetOrCreate(gameObject.scene);
+        if (audioController != null) audioController.PlayItemFloat(startPos);
 
         float journey = 0f;
         while (journey < 1f)
@@ -144,27 +194,42 @@ public class TreasureDetector : MonoBehaviour
         yield return new WaitForSeconds(waitBeforeDestroy);
 
         targetBottle.gameObject.SetActive(false);
+        if (audioController != null) audioController.PlayItemCollected();
 
         currentIndex++;
-        ProgressChanged?.Invoke();
         distanceHistory.Clear(); // 清空舊距離，準備迎接下一個目標
+        scanRecords.Clear();
+        ProgressChanged?.Invoke();
+        ScanRecordsChanged?.Invoke();
         isAnimating = false;
 
-        Debug.Log($"寶物已回收！目前進度：{currentIndex}/{targetBottles.Count}");
+        Debug.Log($"材料已回收！目前進度：{CollectedSearchableCount}/{SearchableCount}");
+    }
+
+    // 供 DoorInteraction 在完成 9 合 1 電池合成動畫後呼叫，將第 10 項電池計入總回收進度 (10/10)
+    public void MarkCraftedBatteryComplete()
+    {
+        if (currentIndex < targetBottles.Count)
+        {
+            currentIndex = targetBottles.Count;
+        }
+        distanceHistory.Clear();
+        scanRecords.Clear();
+        ProgressChanged?.Invoke();
+        ScanRecordsChanged?.Invoke();
+        Debug.Log($"電池合成完成！目前總進度：{currentIndex}/{targetBottles.Count}");
     }
 
     void UpdateDistanceUI()
     {
-        if (distanceText == null) return;
+        if (distanceText == null || ManagedByVisualHud) return;
 
-        int totalCount = targetBottles.Count;
-        string displayText = $"<b>回收進度: {currentIndex}/{totalCount}</b>\n";
-
+        string displayText = $"<b>回收進度: {CollectedSearchableCount}/{SearchableCount}</b>\n";
         displayText += "<b>距離紀錄:</b>\n";
 
-        if (currentIndex >= totalCount)
+        if (IsAllSearchablesFound())
         {
-            displayText += "已經找完\n去門口旁的機器互動";
+            displayText += IsAllTreasuresFound() ? "電池已合成\n先在門旁供電，再與鐵捲門互動" : "材料已集齊\n去門口旁的機器合成電池";
         }
         else if (distanceHistory.Count == 0)
         {
@@ -181,7 +246,14 @@ public class TreasureDetector : MonoBehaviour
 
         distanceText.text = displayText;
     }
-    // 提供給外部（如 DoorInteraction）檢查是否所有寶物都已找完
+
+    // 前 9 個合成材料是否全部找完
+    public bool IsAllSearchablesFound()
+    {
+        return currentIndex >= SearchableCount;
+    }
+
+    // 包含合成電池在內的全部 10 項是否完成
     public bool IsAllTreasuresFound()
     {
         return currentIndex >= targetBottles.Count;

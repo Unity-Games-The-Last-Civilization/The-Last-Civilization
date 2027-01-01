@@ -1,0 +1,676 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 141a2c9941d84ba6810bb2bcbd325034, type: 3}
+  m_Name: Level03AudioProfile_R5
+  m_EditorClassIdentifier: 
+  cues:
+  - id: BGM_Dormant
+    clip: {fileID: 8300000, guid: 4d34406bc84941a4a57a3e6a8d07ed99, type: 3}
+    volume: 0.27
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 160
+  - id: BGM_Restored
+    clip: {fileID: 8300000, guid: e76330d702cf420394e50ff284ff87c7, type: 3}
+    volume: 0.38
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 160
+  - id: DormantRoom
+    clip: {fileID: 8300000, guid: 4167a82b9fed455b9277dc0050557d46, type: 3}
+    volume: 0.16
+    spatialBlend: 1
+    minDistance: 6
+    maxDistance: 30
+    rolloff: 1
+    priority: 190
+  - id: FactoryActivation
+    clip: {fileID: 8300000, guid: f81e23818f639fd459d728270b9f6aec, type: 3}
+    volume: 0.22
+    spatialBlend: 1
+    minDistance: 3
+    maxDistance: 20
+    rolloff: 1
+    priority: 105
+  - id: RoofVent
+    clip: {fileID: 8300000, guid: dc39ac85101b4a11ab8a25a2ced52acb, type: 3}
+    volume: 0.20
+    spatialBlend: 1
+    minDistance: 3
+    maxDistance: 18
+    rolloff: 1
+    priority: 200
+  - id: Purifier
+    clip: {fileID: 8300000, guid: 7f5488b5883044cca0b2259e8b47a9ef, type: 3}
+    volume: 0.24
+    spatialBlend: 1
+    minDistance: 3
+    maxDistance: 20
+    rolloff: 1
+    priority: 185
+  - id: MachineMotor
+    clip: {fileID: 8300000, guid: 7828158482084eaf9303d13d73ade9a3, type: 3}
+    volume: 0.24
+    spatialBlend: 1
+    minDistance: 3
+    maxDistance: 20
+    rolloff: 1
+    priority: 180
+  - id: Fault
+    clip: {fileID: 8300000, guid: d4d703cd7a6b4239a052245e6f2d60d9, type: 3}
+    volume: 0.22
+    spatialBlend: 1
+    minDistance: 3
+    maxDistance: 18
+    rolloff: 1
+    priority: 155
+  - id: MainConveyor
+    clip: {fileID: 8300000, guid: 59f25a923423445bb43939682facbdab, type: 3}
+    volume: 0.44
+    spatialBlend: 1
+    minDistance: 4
+    maxDistance: 24
+    rolloff: 1
+    priority: 140
+  - id: LowerConveyor
+    clip: {fileID: 8300000, guid: 59f25a923423445bb43939682facbdab, type: 3}
+    volume: 0.18
+    spatialBlend: 1
+    minDistance: 2.5
+    maxDistance: 18
+    rolloff: 1
+    priority: 165
+  - id: 02_Bin_Drop
+    clip: {fileID: 8300000, guid: ffc293ff6d244f9ea62a4e6a3e00f473, type: 3}
+    volume: 0.83
+    spatialBlend: 1
+    minDistance: 6
+    maxDistance: 34
+    rolloff: 1
+    priority: 70
+  - id: 03_Hydraulic_Press
+    clip: {fileID: 8300000, guid: f483fbcf8f3145eca1ce51c04b21e182, type: 3}
+    volume: 0.78
+    spatialBlend: 1
+    minDistance: 6
+    maxDistance: 34
+    rolloff: 1
+    priority: 75
+  - id: 04_Bale_Eject
+    clip: {fileID: 8300000, guid: 3153106e2596445d9fd4422a6cee4f4d, type: 3}
+    volume: 0.82
+    spatialBlend: 1
+    minDistance: 6
+    maxDistance: 34
+    rolloff: 1
+    priority: 70
+  - id: 05_Bale_Lower_Land
+    clip: {fileID: 8300000, guid: 08bc903686e5404b8088b5e9a99590b1, type: 3}
+    volume: 0.84
+    spatialBlend: 1
+    minDistance: 6
+    maxDistance: 34
+    rolloff: 1
+    priority: 70
+  - id: 06_Bale_Collection_Impact
+    clip: {fileID: 8300000, guid: 9e674d6d0d2b484ba996bdc780e62afc, type: 3}
+    volume: 0.9
+    spatialBlend: 1
+    minDistance: 6
+    maxDistance: 34
+    rolloff: 1
+    priority: 65
+  - id: M4A1_Equip
+    clip: {fileID: 8300000, guid: 55307a5e37c046d5a743c808bbf060c4, type: 3}
+    volume: 0.95
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 40
+  - id: M4A1_Shot
+    clip: {fileID: 8300000, guid: fdedb9f503ae4fb1a767a3c898020f4a, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 30
+  - id: M4A1_Reload
+    clip: {fileID: 8300000, guid: 94d5732d0a3043369380b03077e1c754, type: 3}
+    volume: 0.95
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 35
+  - id: Current_Loop
+    clip: {fileID: 8300000, guid: 51bb2b4408b44bde8949f6173a45c71f, type: 3}
+    volume: 0.52
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 120
+  - id: Level_Clear
+    clip: {fileID: 8300000, guid: 39141bce8e3a482ebdafa711540af6e6, type: 3}
+    volume: 0.75
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 65
+  - id: Landing
+    clip: {fileID: 8300000, guid: a208735e723342c89e5d272f2878f0df, type: 3}
+    volume: 0.92
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: Confirm
+    clip: {fileID: 8300000, guid: 7b9fb5654170433db5bd507944cc8383, type: 3}
+    volume: 0.46
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 65
+  - id: Error
+    clip: {fileID: 8300000, guid: 6b6e7c84d2c047bd94a850ce3c9ec83c, type: 3}
+    volume: 0.43
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 65
+  - id: MissionComplete
+    clip: {fileID: 8300000, guid: ed5ce471a4cb479c98a7075d71350e52, type: 3}
+    volume: 0.52
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 65
+  - id: Pickup
+    clip: {fileID: 8300000, guid: 57b11ffd053649d981c991dac54e7a54, type: 3}
+    volume: 0.85
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 35
+  - id: Relay
+    clip: {fileID: 8300000, guid: d4d703cd7a6b4239a052245e6f2d60d9, type: 3}
+    volume: 0.3
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 130
+  - id: UIClick
+    clip: {fileID: 8300000, guid: 680c37918eb2428ba59da4f66ce41cf5, type: 3}
+    volume: 0.42
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 65
+  - id: TargetHit
+    clip: {fileID: 8300000, guid: e107e04122e8485ab92da1037a4c60d1, type: 3}
+    volume: 0.55
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 65
+  - id: Shutter
+    clip: {fileID: 8300000, guid: 04d3308d2d644344a0275d94e70a0ee6, type: 3}
+    volume: 0.46
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 90
+  - id: Reload
+    clip: {fileID: 8300000, guid: 59052fcc71fa4860bd6e813ca068f00d, type: 3}
+    volume: 0.62
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 75
+  - id: R5_Walk_1
+    clip: {fileID: 8300000, guid: 2a5f3c158d7f46c3ab078aa347698967, type: 3}
+    volume: 0.96
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Walk_2
+    clip: {fileID: 8300000, guid: c6a907e44ef64507b84795ab36bb80c6, type: 3}
+    volume: 0.96
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Walk_3
+    clip: {fileID: 8300000, guid: 67e361d949264b4ab01da8485bae7276, type: 3}
+    volume: 0.96
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Walk_4
+    clip: {fileID: 8300000, guid: 0ff583200e3f49d7abacadeff0313b31, type: 3}
+    volume: 0.96
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Run_1
+    clip: {fileID: 8300000, guid: a7e9882057b546ecbba01ead6145dfdd, type: 3}
+    volume: 0.96
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Run_2
+    clip: {fileID: 8300000, guid: 3f09beaed09a46d1bdef32cb24cd1360, type: 3}
+    volume: 0.96
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Run_3
+    clip: {fileID: 8300000, guid: 2bb8cd6eeec74cad8dc4339c48cc8f30, type: 3}
+    volume: 0.96
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Run_4
+    clip: {fileID: 8300000, guid: de664e8042cf4c32a2f226a044f98da7, type: 3}
+    volume: 0.96
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Crouch_1
+    clip: {fileID: 8300000, guid: 0146a447f8944928b01dbae6ec74813d, type: 3}
+    volume: 0.88
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Crouch_2
+    clip: {fileID: 8300000, guid: be02fec249c745ffa423a58ecc43a94d, type: 3}
+    volume: 0.88
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Crouch_3
+    clip: {fileID: 8300000, guid: d771a823b299463f9baae4ac4ba939f3, type: 3}
+    volume: 0.88
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Stair_1
+    clip: {fileID: 8300000, guid: 4e0f0cce7d074ffb913fef4e0e9d1adc, type: 3}
+    volume: 0.94
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Stair_2
+    clip: {fileID: 8300000, guid: 2605b3a291514620a736817c267dcb7d, type: 3}
+    volume: 0.94
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5_Stair_3
+    clip: {fileID: 8300000, guid: 1018fbfa4cb54720b4b43a018a18931f, type: 3}
+    volume: 0.94
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: M4A1_DryFire
+    clip: {fileID: 8300000, guid: 129369a7064e46498f1d5bfdfd2dbc44, type: 3}
+    volume: 0.88
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 40
+  - id: MachineGun_Continuous
+    clip: {fileID: 8300000, guid: bf1bd94c74734cb2a20c476e7836242a, type: 3}
+    volume: 0.92
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 30
+  - id: R5b_Walk_1
+    clip: {fileID: 8300000, guid: 920550125f1f5254a356dd5912d3faf1, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Walk_2
+    clip: {fileID: 8300000, guid: 2370de1ab0695c3ca033501af894bbe1, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Walk_3
+    clip: {fileID: 8300000, guid: 2fb9ed98b4ac5036aea29cba66aa0558, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Walk_4
+    clip: {fileID: 8300000, guid: 36a76fde8d575c5f82d51c4453bee106, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Walk_5
+    clip: {fileID: 8300000, guid: a209a31c24395923a6991b804cd3654c, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Walk_6
+    clip: {fileID: 8300000, guid: c00a2fff93135a4baae229679efd452c, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Run_1
+    clip: {fileID: 8300000, guid: abc0ec7dadca50d1b7c39f6cb424dba2, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Run_2
+    clip: {fileID: 8300000, guid: fb4dd26777bb5171893b76d324b9c2b9, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Run_3
+    clip: {fileID: 8300000, guid: c664d6cd29da54488788edf454b88c8c, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Run_4
+    clip: {fileID: 8300000, guid: ee1d3c15a056528aab00f3d5a720e779, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Run_5
+    clip: {fileID: 8300000, guid: 4bad9fe99ff655b2acc864ab5dacf959, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Run_6
+    clip: {fileID: 8300000, guid: 9d208a0f79e15cebab78024cc678a494, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Crouch_1
+    clip: {fileID: 8300000, guid: 547b553f20745efda2418a20383e8599, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Crouch_2
+    clip: {fileID: 8300000, guid: d674efac65b8531198a2a00e8a980365, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Crouch_3
+    clip: {fileID: 8300000, guid: 653aef1f6be35b0dbda7e77c844a6acc, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Crouch_4
+    clip: {fileID: 8300000, guid: b3922b5a7d845e4b94df6541a64a21c5, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Crouch_5
+    clip: {fileID: 8300000, guid: 491029d96d5d576bb543373dfea08868, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Crouch_6
+    clip: {fileID: 8300000, guid: fcc39f1aebcc530085b9c656c873e56e, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Land_1
+    clip: {fileID: 8300000, guid: 0adf420595255b1a8d5d1232847f1693, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Land_2
+    clip: {fileID: 8300000, guid: b0e3b295ff65543c9cc5edc2085f2920, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Land_3
+    clip: {fileID: 8300000, guid: 121b731a28be5be6ac7158a8ebb33383, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Land_4
+    clip: {fileID: 8300000, guid: a9a0492eb0c853f2a1724a26b1284aec, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Land_5
+    clip: {fileID: 8300000, guid: 177ff5c5f8375aa79b0f47d7c7fb1000, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Land_6
+    clip: {fileID: 8300000, guid: 0df63acadc2d57e29cedea1dfea568a2, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Metal_1
+    clip: {fileID: 8300000, guid: d99dada93d305b208ff99e7351b69ec2, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Metal_2
+    clip: {fileID: 8300000, guid: fc29ae73794750cdb87fa626be1960fd, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Metal_3
+    clip: {fileID: 8300000, guid: eaf174fc95af58c492fe9fea28263706, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_Metal_4
+    clip: {fileID: 8300000, guid: e60f2ee55fc75b0dad58c41293f8628d, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_MetalCrouch_1
+    clip: {fileID: 8300000, guid: ccde3ab43f6d5b0bb29de54fd5365cae, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_MetalCrouch_2
+    clip: {fileID: 8300000, guid: f9ef17e592395ef1962aa618bfbfaa4b, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_MetalCrouch_3
+    clip: {fileID: 8300000, guid: cafe07d3c22b5bd3b7256fabb0eac394, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_MetalCrouch_4
+    clip: {fileID: 8300000, guid: c0dc844250db5109979bc5302cb64894, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5b_MetalCrouch_5
+    clip: {fileID: 8300000, guid: 2a70d38a8792525bb7ec94d6abf13000, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 45
+  - id: R5f_DormantAmbience
+    clip: {fileID: 8300000, guid: a29035e803b84e009ff375a4981b2f8a, type: 3}
+    volume: 0.90
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 96
+  - id: R5f_RoofVent
+    clip: {fileID: 8300000, guid: 3c5b82adc0184276886abce8ad64bb65, type: 3}
+    volume: 1
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 20
+    rolloff: 1
+    priority: 110
+  ambienceFadeSeconds: 1.75
+  conveyorFadeSeconds: 1.1
+  walkStride: 2.08
+  runStride: 2.17
+  crouchStride: 1.34
+  stairStride: 1.55
+  proneStride: 0.7
+  walkMinInterval: 0.52
+  runMinInterval: 0.31
+  crouchMinInterval: 0.67
+  stairUpMinInterval: 0.60
+  stairDownMinInterval: 0.45
+  proneMinInterval: 0.67

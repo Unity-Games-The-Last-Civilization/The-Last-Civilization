@@ -30,6 +30,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         public string id;
         public string name;
         public int quantity;
+        public int slot = -1;
     }
 
     public const string WeaponId = "eco_quantum_projector";
@@ -126,7 +127,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     // A weapon carried in inventory does not recharge unless it is held.
     public bool IsQuantumWeaponEquipped => WeaponEquipped();
     public bool IsGameplayInputAllowed => GameplayEnabled();
-    public bool CanAutoRecharge => IsQuantumWeaponEquipped &&
+    public bool CanAutoRecharge => !C3GridTerminal.IsViewing && IsQuantumWeaponEquipped &&
         !inventoryOpen && !reloading && ammoInMagazine < MagazineCapacity;
 
     private Camera activeCamera;
@@ -136,6 +137,13 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     private readonly HashSet<EcoMaterialWorldPickup> droppedMaterials = new HashSet<EcoMaterialWorldPickup>();
     private string presentedId;
     private bool inventoryOpen;
+    private InventoryMenu inventoryMenu;
+
+    private void HideInventory()
+    {
+        inventoryOpen = false;
+        inventoryMenu?.Hide();
+    }
     private readonly HashSet<object> quickbarSuppressors = new HashSet<object>();
     public void SuppressQuickbar(object owner) { if (owner != null) quickbarSuppressors.Add(owner); }
     public void RestoreQuickbar(object owner) { if (owner != null) quickbarSuppressors.Remove(owner); }
@@ -182,7 +190,57 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     {
         if (Instance != this) return;
         SceneManager.sceneLoaded -= SceneLoaded;
+        ClearHeldModel();
         Instance = null;
+    }
+
+    // Only a confirmed new session starts with the bootstrap inventory. Ordinary
+    // scene changes and checkpoint restores keep their existing ownership rules.
+    public void ResetForNewGame()
+    {
+        CancelReload();
+        inventory.Clear();
+        Array.Clear(quickSlots, 0, quickSlots.Length);
+        selectedSlot = 0;
+        HideInventory();
+        factoryPowered = weaponCrafted = false;
+        ammoInMagazine = MagazineCapacity;
+        reserveAmmo = 72; // Same reserve as the freshly bootstrapped runtime.
+        RestoreRecyclingLedgerFromSaveR1(new SDGC3ReceiptLedgerR1());
+        collectedWorkshopMaterials.Clear();
+        droppedMaterials.Clear();
+        droppedWeapon = null;
+        quickbarSuppressors.Clear();
+        ClearHeldModel();
+        nextShotTime = nextPlasmaShotTime = messageEnd = 0f;
+        totalShots = 0;
+        message = "";
+    }
+
+    // The frontend stores this alongside the existing inventory and recycling ledger.
+    // Only restore on a newly activated scene, never during an ordinary transition.
+    public string[] CaptureWorkshopAtBoundary()
+    {
+        var ids = new List<string>(collectedWorkshopMaterials);
+        ids.Sort(StringComparer.Ordinal);
+        return ids.ToArray();
+    }
+
+    public void RestoreLevelBoundary(string[] workshopIds, SDGC3ReceiptLedgerR1 ledger)
+    {
+        RestoreRecyclingLedgerFromSaveR1(ledger);
+        collectedWorkshopMaterials.Clear();
+        if (workshopIds != null)
+            foreach (var id in workshopIds)
+                if (IsWorkshopMaterial(id)) collectedWorkshopMaterials.Add(id);
+        droppedMaterials.Clear();
+        droppedWeapon = null;
+        quickbarSuppressors.Clear();
+        CancelReload();
+        HideInventory();
+        nextShotTime = nextPlasmaShotTime = messageEnd = 0f;
+        totalShots = 0;
+        message = "";
     }
 
     private void SceneLoaded(Scene scene, LoadSceneMode mode)
@@ -209,10 +267,9 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             completedPaperSorts = 0;
         }
         // Inventory and ammo survive scene changes, camera models do not.
+        ClearHeldModel();
         activeCamera = null;
-        weaponModel = null;
-        presentedId = null;
-        inventoryOpen = false;
+        HideInventory();
         reloading = false;
         if (reloadRoutine != null) StopCoroutine(reloadRoutine);
         reloadRoutine = null;
@@ -222,87 +279,192 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     private void BindCamera()
     {
         Camera main = Camera.main;
-        if (main == null)
-        {
-            activeCamera = null;
-            return;
-        }
-        bool playerCamera =
-            main.GetComponentInParent<C3FirstPersonController>() != null ||
-            main.GetComponentInParent<SharedFirstPersonController>() != null;
-        if (!playerCamera)
-        {
-            activeCamera = null; // Do not show an inventory overlay in the level menu.
-            return;
-        }
+        if (main && !main.GetComponentInParent<C3FirstPersonController>() &&
+            !main.GetComponentInParent<SharedFirstPersonController>())
+            main = null; // Do not show an inventory overlay in the level menu.
         if (main == activeCamera) return;
+        ClearHeldModel();
         activeCamera = main;
-        initialFov = main.fieldOfView;
-        presentedId = null;
+        if (main) initialFov = main.fieldOfView;
+    }
+
+    public const int QuickCount = 5;
+    public const int SlotCount = QuickCount + 36;
+
+    public static int StackLimit(string id)
+    {
+        switch (id)
+        {
+            case C3TreasureProgress.FuseId:
+            case C3TreasureProgress.ChipId:
+            case C3TreasureProgress.FilterId:
+            case MetalId:
+            case PlasticId:
+            case CircuitId:
+            case WeaponId:
+            case SDGAdventure.Level04.Level04PlasmaPickup.WeaponId:
+                return 1;
+            default: return 100000;
+        }
     }
 
     public bool Has(string id, int count = 1)
     {
         if (id == SDGAdventure.Level04.Level04PlasmaPickup.WeaponId && !IsLevel04Scene()) return false;
-        InventoryItem entry = inventory.Find(x => x.id == id);
-        return entry != null && entry.quantity >= count;
+        foreach (var item in inventory)
+            if (item.id == id && (count -= item.quantity) <= 0) return true;
+        return false;
     }
 
-    public void AddItem(string id, string displayName, int quantity = 1)
+    public InventoryItem ItemAt(int slot)
     {
-        // A stale Level04 pickup cannot re-grant its gun while another level is active.
-        if (id == SDGAdventure.Level04.Level04PlasmaPickup.WeaponId && !IsLevel04Scene()) return;
-        if (string.IsNullOrEmpty(id) || quantity <= 0 || (id == WeaponId && (droppedWeapon || Has(WeaponId))) ||
-            (id == SDGAdventure.Level04.Level04PlasmaPickup.WeaponId && (quantity != 1 || Has(id) || SDGAdventure.Level04.Level04PlasmaPickup.HasDroppedWeapon))) return;
-        InventoryItem entry = inventory.Find(x => x.id == id);
-        if (entry == null)
-        {
-            entry = new InventoryItem { id = id, name = displayName, quantity = 0 };
-            inventory.Add(entry);
-        }
-        entry.quantity += quantity;
-        EquipFirstAvailable(id);
-        Notify("已取得 " + displayName + " × " + quantity);
+        if (slot >= 0 && slot < SlotCount)
+            foreach (var item in inventory) if (item.slot == slot) return item;
+        return null;
     }
 
-    // All slot mutations pass through these helpers. Inventory quantities remain
-    // independent from slot assignments, including stacks of the same ID.
-    public bool AssignQuickSlot(int target, string id)
+    private int EmptySlot(int start)
     {
-        RepairQuickSlots();
-        if (target < 0 || target >= quickSlots.Length ||
-            (!string.IsNullOrEmpty(id) && !Has(id))) return false;
-        string previous = quickSlots[target];
-        int source = string.IsNullOrEmpty(id) ? -1 : Array.IndexOf(quickSlots, id);
-        if (source == target) return true;
-        if (source >= 0) quickSlots[source] = previous;
-        quickSlots[target] = string.IsNullOrEmpty(id) ? null : id;
+        for (int i = start; i < SlotCount; i++) if (ItemAt(i) == null) return i;
+        return -1;
+    }
+
+    // Older adapters read IDs, never a second copy of the stack or its quantity.
+    private void PublishSlots()
+    {
+        for (int i = 0; i < QuickCount; i++) quickSlots[i] = ItemAt(i)?.id;
         RefreshHeldAfterSlotsChanged();
+    }
+
+    public void AddItem(string id, string displayName, int quantity = 1) =>
+        GrantItem(id, displayName, quantity, playPickup: true);
+
+    private void GrantItem(string id, string displayName, int quantity, bool playPickup)
+    {
+        ReceiveCore(id, displayName, quantity, playPickup);
+    }
+
+    // Return only the accepted quantity. The pickup retains the rest.
+    public int Receive(string id, string displayName, int quantity) =>
+        ReceiveCore(id, displayName, quantity, true);
+
+    private int ReceiveCore(string id, string displayName, int quantity, bool playPickup)
+    {
+        if (string.IsNullOrEmpty(id) || quantity <= 0 || (id == WeaponId && droppedWeapon)) return 0;
+        if (id == SDGAdventure.Level04.Level04PlasmaPickup.WeaponId &&
+            (!IsLevel04Scene() || SDGAdventure.Level04.Level04PlasmaPickup.HasDroppedWeapon)) return 0;
+        int limit = StackLimit(id);
+        if (limit == 1 && Has(id)) return 0;
+        RepairQuickSlots();
+        int remaining = limit == 1 ? 1 : quantity;
+        int requested = remaining;
+        foreach (var item in inventory)
+        {
+            if (item.id != id || item.quantity >= limit) continue;
+            int moved = Math.Min(limit - item.quantity, remaining);
+            item.quantity += moved;
+            remaining -= moved;
+            if (remaining == 0) break;
+        }
+        while (remaining > 0)
+        {
+            int slot = EmptySlot(0);
+            if (slot < 0) break;
+            int amount = Math.Min(remaining, limit);
+            inventory.Add(new InventoryItem { id = id, name = displayName, quantity = amount, slot = slot });
+            remaining -= amount;
+        }
+        int accepted = requested - remaining;
+        if (accepted > 0)
+        {
+            PublishSlots();
+            Notify("已取得 " + displayName + " × " + accepted);
+            if (playPickup) C3LevelAudio.Play("Pickup");
+        }
+        else Notify("背包已滿");
+        return accepted;
+    }
+
+    public bool MoveStack(int from, int to)
+    {
+        if (from == to || to < 0 || to >= SlotCount || CarryingLevel04TaskItem) return false;
+        var source = ItemAt(from);
+        if (source == null) return false;
+        var target = ItemAt(to);
+        if (target != null && target.id == source.id)
+        {
+            int amount = Math.Min(source.quantity, StackLimit(target.id) - target.quantity);
+            if (amount <= 0) return false;
+            target.quantity += amount;
+            source.quantity -= amount;
+            if (source.quantity == 0) inventory.Remove(source);
+        }
+        else
+        {
+            if (target != null) target.slot = from;
+            source.slot = to;
+        }
+        PublishSlots();
+        if (inventoryOpen) C3LevelAudio.Play("UIClick", true);
         return true;
     }
 
+    public bool AssignQuickSlot(int target, string id)
+    {
+        RepairQuickSlots();
+        if (target < 0 || target >= QuickCount) return false;
+        if (string.IsNullOrEmpty(id))
+            return ItemAt(target) == null || MoveStack(target, EmptySlot(QuickCount));
+        var source = inventory.Find(item => item.id == id);
+        return source != null && (source.slot == target || MoveStack(source.slot, target));
+    }
+
+    // Import legacy ID bindings and fill only unassigned positions. Overflow
+    // remains owned and is promoted as soon as a regular slot becomes available.
     public void RepairQuickSlots()
     {
-        // Preserve the selected copy of an old duplicate so it stays held.
-        string selected = CurrentSlotId();
-        bool changed = false;
-        for (int i = 0; i < quickSlots.Length; i++)
+        bool reconcile = false;
+        for (int i = 0; i < QuickCount; i++)
+            if ((quickSlots[i] ?? "") != (ItemAt(i)?.id ?? "")) reconcile = true;
+        if (reconcile)
         {
-            string id = quickSlots[i];
-            if (string.IsNullOrEmpty(id)) continue;
-            bool duplicate = i != selectedSlot && id == selected;
-            for (int j = 0; !duplicate && j < i; j++)
-                duplicate = quickSlots[j] == id;
-            if (!Has(id) || duplicate)
-            { quickSlots[i] = null; changed = true; }
+            foreach (var item in inventory)
+                if (item.slot < QuickCount) item.slot = -1;
+            for (int n = -1; n < QuickCount; n++)
+            {
+                int i = n < 0 ? selectedSlot : n;
+                if (i < 0 || i >= QuickCount || (n >= 0 && i == selectedSlot)) continue;
+                string id = quickSlots[i];
+                if (string.IsNullOrEmpty(id)) continue;
+                foreach (var item in inventory)
+                    if (item.id == id && (item.slot < 0 || item.slot >= QuickCount))
+                    { item.slot = i; break; }
+            }
         }
-        if (changed) RefreshHeldAfterSlotsChanged();
+        foreach (var item in inventory)
+        {
+            if (item.slot >= 0) continue;
+            item.slot = EmptySlot(QuickCount);
+            if (item.slot < 0)
+            {
+                item.slot = EmptySlot(0);
+                if (item.slot >= 0) reconcile = true;
+            }
+        }
+        if (reconcile) PublishSlots();
     }
+
 
     private void RefreshHeldAfterSlotsChanged()
     {
         if (reloading && !WeaponEquipped()) CancelReload();
-        if (activeCamera != null && presentedId != CurrentSlotId()) BuildHeldModel();
+        string equipped = activeCamera ? CurrentSlotId() : null;
+        if (!Has(equipped))
+        {
+            ClearHeldModel();
+            return;
+        }
+        if (presentedId != equipped) BuildHeldModel(equipped);
     }
 
     private void RemoveSlotsFor(string id)
@@ -313,16 +475,17 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
 
     public bool Consume(string id, int count)
     {
-        if (count <= 0) return false;
-        InventoryItem entry = inventory.Find(x => x.id == id);
-        if (entry == null || entry.quantity < count) return false;
-        entry.quantity -= count;
-        if (entry.quantity == 0)
+        if (count <= 0 || !Has(id, count)) return false;
+        for (int i = inventory.Count - 1; i >= 0 && count > 0; i--)
         {
-            inventory.Remove(entry);
-            RemoveSlotsFor(id);
-            RefreshHeldAfterSlotsChanged();
+            var item = inventory[i];
+            if (item.id != id) continue;
+            int amount = Math.Min(count, item.quantity);
+            item.quantity -= amount;
+            count -= amount;
+            if (item.quantity == 0) inventory.RemoveAt(i);
         }
+        PublishSlots();
         return true;
     }
 
@@ -356,7 +519,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     {
         if (factoryPowered) return;
         factoryPowered = true;
-        Notify("回收分類系統已啟動：發現隱藏組裝程序");
+        Notify("工廠供電已恢復，可前往南側 D 區出口。");
     }
 
     // 0 = plastic, 1 = metal, 2 = paper. Sorting unlocks the scattered material
@@ -380,17 +543,19 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         if (!factoryPowered)
         {
             Notify("請先啟動工廠分類線");
+            C3LevelAudio.Play("Error", true);
             return false;
         }
         if (kind != 0 && kind != 1) return false;
         if (!HasSortedMaterial(kind))
         {
             Notify(kind == 0 ? "等待塑膠完成分類" : "等待金屬完成分類");
+            C3LevelAudio.Play("Error", true);
             return false;
         }
         string id = kind == 0 ? PlasticId : MetalId;
         if (Has(id) || weaponCrafted || WasWorkshopMaterialCollected(id)) return false;
-        AddItem(id, kind == 0 ? "再生塑膠" : "再生金屬");
+        if (Receive(id, kind == 0 ? "再生塑膠" : "再生金屬", 1) != 1) return false;
         collectedWorkshopMaterials.Add(id);
         return true;
     }
@@ -416,6 +581,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         if (!factoryPowered)
         {
             Notify("請先恢復工廠運作");
+            C3LevelAudio.Play("Error", true);
             return false;
         }
         if (Has(CircuitId) || weaponCrafted || WasWorkshopMaterialCollected(CircuitId))
@@ -423,7 +589,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             Notify("已取回電路板");
             return false;
         }
-        AddItem(CircuitId, "廢棄電路板");
+        if (Receive(CircuitId, "廢棄電路板", 1) != 1) return false;
         collectedWorkshopMaterials.Add(CircuitId);
         return true;
     }
@@ -433,6 +599,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         if (!factoryPowered)
         {
             Notify("需要先啟動控制器");
+            C3LevelAudio.Play("Error", true);
             return false;
         }
         if (weaponCrafted || Has(WeaponId) || droppedWeapon)
@@ -443,15 +610,18 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         if (!Has(MetalId) || !Has(PlasticId) || !Has(CircuitId))
         {
             Notify("缺少材料：再生金屬、再生塑膠、廢棄電路板各一");
+            C3LevelAudio.Play("Error", true);
             return false;
         }
 
-        if (C3TreasurePuzzle.C3StoryV2Hooks.InterceptCraft()) return false;
+        if ((SceneManager.GetActiveScene().name == "C_Main" && C3TreasurePuzzle.C3StoryV2Hooks.CraftCheck == null) ||
+            C3TreasurePuzzle.C3StoryV2Hooks.InterceptCraft()) return false;
         Consume(MetalId, 1);
         Consume(PlasticId, 1);
         Consume(CircuitId, 1);
         weaponCrafted = true;
-        AddItem(WeaponId, "循環量子投射器");
+        GrantItem(WeaponId, "循環量子投射器", 1, playPickup: false);
+        C3LevelAudio.Play("MissionComplete", true);
         EquipFirstAvailable(WeaponId);
         Notify("彩蛋解鎖！開啟背包並使用快捷欄裝備");
         return true;
@@ -491,6 +661,11 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     {
         BindCamera();
         RepairQuickSlots();
+        if (inventoryOpen && LevelUISettings.Current?.enableInventoryUI == false)
+        {
+            ToggleInventory();
+            return;
+        }
         Keyboard keyboard = Keyboard.current;
         Mouse mouse = Mouse.current;
         if (keyboard == null) return;
@@ -511,13 +686,18 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
 
         PlayerPauseMenu pauseMenu = activeCamera != null ? activeCamera.GetComponentInParent<PlayerPauseMenu>() : null;
         bool menuOpen = pauseMenu != null && pauseMenu.State != PlayerMenuState.Playing;
+        // Level03 audio sequence bookkeeping only; fire cadence and accepted shots remain in Shoot().
+        if (activeCamera != null && C3LevelAudio.HandlesWeaponAudio(activeCamera.gameObject.scene))
+            C3LevelAudio.SetQuantumFireHeld(!menuOpen && GameplayEnabled() && WeaponEquipped() &&
+                !reloading && !CarryingLevel04TaskItem &&
+                (input == null || !input.GameplayActionsBlocked) && FirePressed(mouse));
         if (inventoryOpen && !menuOpen && keyboard.escapeKey.wasPressedThisFrame && pauseMenu != null)
         {
             ToggleInventory();
             pauseMenu.Pause();
             return;
         }
-        if (menuOpen) { inventoryOpen = false; return; }
+        if (menuOpen) { HideInventory(); return; }
         if ((input != null ? input.InventoryWasPressed : keyboard.tabKey.wasPressedThisFrame) &&
             (inventoryOpen || GameplayEnabled()))
             ToggleInventory();
@@ -539,11 +719,11 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         }
 
         // In C3 the existing action-service interactor dispatches quest OR
-        // workshop interaction. Retain raw-F fallback in other scenes or when
+        // workshop interaction. Use the configured interaction in other scenes or when
         // that interactor is disabled; do not poll the same input twice.
         C3PlayerInteractor c3Interactor = activeCamera != null
             ? activeCamera.GetComponentInParent<C3PlayerInteractor>() : null;
-        if (keyboard.fKey.wasPressedThisFrame &&
+        if ((input != null ? input.InteractWasPressed : keyboard.fKey.wasPressedThisFrame) &&
             (c3Interactor == null || !c3Interactor.HandlesInteractionInput))
             InteractWorkshop();
 
@@ -556,8 +736,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             return;
         }
 
-        if (reloading && !WeaponEquipped()) CancelReload();
-        if (presentedId != CurrentSlotId()) BuildHeldModel();
+        RefreshHeldAfterSlotsChanged();
         if (WeaponEquipped())
         {
             if ((input != null ? input.ReloadWasPressed : keyboard.rKey.wasPressedThisFrame) &&
@@ -568,19 +747,24 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
 
         if (CurrentSlotId() == SDGAdventure.Level04.Level04PlasmaPickup.WeaponId && Has(CurrentSlotId()) &&
             input != null && !input.GameplayActionsBlocked && input.PrimaryPressed) ShootPlasma();
-        if (presentedId != CurrentSlotId())
-            BuildHeldModel();
     }
 
     private void ToggleInventory()
     {
+        if (!inventoryOpen && LevelUISettings.Current?.enableInventoryUI == false) return;
         inventoryOpen = !inventoryOpen;
+        C3LevelAudio.Play("UIClick", true);
+        if (inventoryOpen)
+        {
+            inventoryMenu ??= new InventoryMenu(this, ToggleInventory);
+            inventoryMenu.Show();
+        }
+        else inventoryMenu?.Hide();
         PlayerInputService service = PlayerInputService.Instance;
         if (service != null)
             service.SetContext(inventoryOpen ? PlayerInputContext.UI : PlayerInputContext.Gameplay);
         PlayerCursor.LockState = inventoryOpen ? CursorLockMode.None : CursorLockMode.Locked;
         Cursor.visible = inventoryOpen;
-        if (!inventoryOpen && !CarryingLevel04TaskItem) presentedId = null;
     }
 
     private string CurrentSlotId()
@@ -602,11 +786,24 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
 
     private bool TryDropCurrent()
     {
-        string id = CurrentSlotId();
-        if (string.IsNullOrEmpty(id) || !Has(id) || !activeCamera) return false;
-        if (id == WeaponId) return TryDropQuantumWeapon();
-        if (id == SDGAdventure.Level04.Level04PlasmaPickup.WeaponId) return SDGAdventure.Level04.Level04PlasmaPickup.TryDrop(this, activeCamera);
-        if (IsWorkshopMaterial(id)) return TryDropWorkshopMaterial(id);
+        return TryDropItem(ItemAt(selectedSlot), false);
+    }
+
+    internal bool TryDropFromInventory(int slot, InventoryItem expected)
+    {
+        return inventoryOpen && !CarryingLevel04TaskItem && ItemAt(slot) == expected &&
+            TryDropItem(expected, true);
+    }
+
+    private bool TryDropItem(InventoryItem item, bool fromInventory)
+    {
+        // Persisted world drops and scene-owned parts represent one unique item.
+        if (item == null || item.quantity != 1 || Has(item.id, 2) || !activeCamera) return false;
+        string id = item.id;
+        if (id == WeaponId) return TryDropQuantumWeapon(fromInventory);
+        if (id == SDGAdventure.Level04.Level04PlasmaPickup.WeaponId)
+            return TryDropPlasma(fromInventory);
+        if (IsWorkshopMaterial(id)) return TryDropWorkshopMaterial(id, fromInventory);
         C3CollectiblePart part = FindPart(id);
         CharacterController player = activeCamera.GetComponentInParent<CharacterController>();
         if (!part || !part.CanDropFromInventory || !player)
@@ -627,19 +824,63 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         foreach (Collider obstacle in Physics.OverlapSphere(position, clearance, ~0, QueryTriggerInteraction.Ignore))
             if (obstacle && !obstacle.transform.IsChildOf(player.transform))
             { Notify("前方空間不足，無法丟棄"); return false; }
-        if (!part.PrepareDrop(position, forward * 1.2f + Vector3.up * .35f, player)) return false;
+        if (fromInventory && !HasDropGround(player, position, clearance)) return false;
+        Vector3 velocity = fromInventory ? Vector3.zero : forward * 1.2f + Vector3.up * .35f;
+        if (!part.PrepareDrop(position, velocity, player)) return false;
         // No asynchronous work intervenes between the checked inventory and debit.
         if (!Consume(id, 1)) { part.RollbackDrop(); return false; }
-        presentedId = null;
-        BuildHeldModel();
         return true;
+    }
+
+    private bool TryDropPlasma(bool fromInventory)
+    {
+        if (!fromInventory) return SDGAdventure.Level04.Level04PlasmaPickup.TryDrop(this, activeCamera);
+        if (!IsLevel04Scene()) return false;
+        var player = activeCamera.GetComponentInParent<CharacterController>();
+        if (!player) return false;
+        Vector3 forward = Vector3.ProjectOnPlane(activeCamera.transform.forward, Vector3.up).normalized;
+        if (forward.sqrMagnitude < .01f) forward = player.transform.forward;
+        Vector3 position = player.transform.TransformPoint(player.center) + forward * (player.radius + 1f);
+        if (!HasDropGround(player, position, .35f)) return false;
+
+        // The existing plasma drop requires gameplay context and cursor lock.
+        ToggleInventory();
+        bool dropped = SDGAdventure.Level04.Level04PlasmaPickup.TryDrop(this, activeCamera);
+        if (!dropped) ToggleInventory();
+        return dropped;
+    }
+
+    private bool HasDropGround(CharacterController player, Vector3 position, float radius)
+    {
+        float floor = player.bounds.min.y;
+        // Sample the footprint to avoid releasing a pickup over a ledge.
+        if (GroundBelow(position) && GroundBelow(position + Vector3.right * radius) &&
+            GroundBelow(position - Vector3.right * radius) &&
+            GroundBelow(position + Vector3.forward * radius) &&
+            GroundBelow(position - Vector3.forward * radius)) return true;
+        Notify("前方沒有安全地面，無法丟棄");
+        return false;
+
+        bool GroundBelow(Vector3 point)
+        {
+            RaycastHit nearest = default;
+            float distance = float.PositiveInfinity;
+            foreach (var hit in Physics.RaycastAll(point, Vector3.down, Mathf.Max(0, point.y - floor + .35f),
+                ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.collider.transform.IsChildOf(player.transform) || hit.distance >= distance) continue;
+                nearest = hit;
+                distance = hit.distance;
+            }
+            return nearest.collider && nearest.normal.y >= .7f && Mathf.Abs(nearest.point.y - floor) <= .35f;
+        }
     }
 
     private static bool IsWorkshopMaterial(string id) => id == PlasticId || id == MetalId || id == CircuitId;
     public bool WasWorkshopMaterialCollected(string id) => !string.IsNullOrEmpty(id) && collectedWorkshopMaterials.Contains(id);
     private static string MaterialName(string id) => id == PlasticId ? "再生塑膠" : id == MetalId ? "再生金屬" : "廢棄電路板";
 
-    private bool TryDropWorkshopMaterial(string id)
+    private bool TryDropWorkshopMaterial(string id, bool fromInventory)
     {
         if (!activeCamera || activeCamera.gameObject.scene.name != "C_Main" || !Has(id)) return false;
         Transform source = FindMaterialVisual(id);
@@ -658,6 +899,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             if (obstacle && !obstacle.transform.IsChildOf(player.transform))
             { Notify("前方空間不足，無法丟棄"); return false; }
 
+        if (fromInventory && !HasDropGround(player, position, clearance)) return false;
         InventoryItem before = inventory.Find(x => x.id == id);
         int quantityBefore = before.quantity;
         GameObject world = null;
@@ -671,7 +913,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             if (!pickup.Prepare(this, id, MaterialName(id), source, position, Quaternion.LookRotation(forward)))
             { Destroy(world); return false; }
             world.SetActive(true);
-            pickup.Launch(forward * 1.0f + Vector3.up * .25f, player);
+            pickup.Launch(fromInventory ? Vector3.zero : forward + Vector3.up * .25f, player);
             if (!Consume(id, 1)) { world.SetActive(false); Destroy(world); return false; }
             droppedMaterials.Add(pickup);
             collectedWorkshopMaterials.Add(id);
@@ -684,7 +926,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             if (world) { world.SetActive(false); Destroy(world); }
             InventoryItem after = inventory.Find(x => x.id == id);
             int remaining = after != null ? after.quantity : 0;
-            if (remaining < quantityBefore) AddItem(id, MaterialName(id), quantityBefore - remaining);
+            if (remaining < quantityBefore) GrantItem(id, MaterialName(id), quantityBefore - remaining, playPickup: false);
             Debug.LogException(exception);
             Notify("材料掉落失敗");
             return false;
@@ -695,9 +937,9 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     public bool RecoverDroppedMaterial(EcoMaterialWorldPickup pickup, string id, string name)
     {
         if (!IsWorkshopMaterial(id) || !IsDroppedMaterial(pickup)) return false;
+        if (Receive(id, name, 1) != 1) return false;
         droppedMaterials.Remove(pickup);
         pickup.gameObject.SetActive(false);
-        AddItem(id, name, 1);
         Destroy(pickup.gameObject);
         return true;
     }
@@ -707,10 +949,82 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         AddItem(id, name, 1);
     }
 
-    private bool TryDropQuantumWeapon()
+    [Serializable]
+    public sealed class WorldDrop
+    {
+        public string id;
+        public Vector3 position, velocity, angularVelocity;
+        public Quaternion rotation;
+    }
+
+    internal List<WorldDrop> CaptureWorldDrops(Scene scene)
+    {
+        var drops = new List<WorldDrop>();
+        void Capture(Component pickup, string id)
+        {
+            if (!pickup || pickup.gameObject.scene != scene || !pickup.gameObject.activeInHierarchy ||
+                !pickup.TryGetComponent(out Rigidbody body) || body.isKinematic || Has(id))
+                throw new InvalidOperationException("Unstable dropped item.");
+            drops.Add(new WorldDrop { id = id, position = body.position, rotation = body.rotation,
+                velocity = body.velocity, angularVelocity = body.angularVelocity });
+        }
+        if (droppedWeapon) Capture(droppedWeapon, WeaponId);
+        foreach (var material in droppedMaterials) Capture(material, material.CheckpointId);
+        drops.Sort((x, y) => string.CompareOrdinal(x.id, y.id));
+        return drops;
+    }
+
+    // Re-register original pickup components without consuming or granting items.
+    internal void RestoreWorldDrops(List<WorldDrop> drops, CharacterController player)
+    {
+        if (droppedWeapon || droppedMaterials.Count != 0 || !player)
+            throw new InvalidOperationException("Invalid drop owner.");
+        foreach (var drop in drops)
+        {
+            bool quantum = drop.id == WeaponId;
+            if (Has(drop.id) || (!quantum && !IsWorkshopMaterial(drop.id)))
+                throw new InvalidOperationException("Invalid dropped item.");
+            var world = new GameObject(quantum ? "DroppedQuantumProjector" : "DroppedWorkshopMaterial_" + drop.id);
+            world.SetActive(false);
+            SceneManager.MoveGameObjectToScene(world, player.gameObject.scene);
+            try
+            {
+                if (quantum)
+                {
+                    var pickup = world.AddComponent<EcoQuantumWorldPickup>();
+                    pickup.Prepare(this, drop.position, drop.rotation, player);
+                    if (world.scene.path == Level04ScenePath)
+                        world.AddComponent<SDGAdventure.Level04.Level04ProximityHint>();
+                    world.SetActive(true);
+                    pickup.Launch(drop.velocity, player);
+                    droppedWeapon = pickup;
+                    pickup.Commit();
+                }
+                else
+                {
+                    var pickup = world.AddComponent<EcoMaterialWorldPickup>();
+                    if (!pickup.Prepare(this, drop.id, MaterialName(drop.id), FindMaterialVisual(drop.id),
+                        drop.position, drop.rotation)) throw new InvalidOperationException("Missing material visual.");
+                    world.SetActive(true);
+                    pickup.Launch(drop.velocity, player);
+                    droppedMaterials.Add(pickup);
+                    pickup.Commit();
+                }
+                world.GetComponent<Rigidbody>().angularVelocity = drop.angularVelocity;
+            }
+            catch
+            {
+                world.SetActive(false);
+                Destroy(world);
+                throw;
+            }
+        }
+    }
+
+    private bool TryDropQuantumWeapon(bool fromInventory)
     {
         if (!activeCamera || (activeCamera.gameObject.scene.name != "C_Main" &&
-            activeCamera.gameObject.scene.path != "Assets/_Modules_/02_Levels/Level04/Imported/Scenes/SampleScene.unity") || droppedWeapon || !WeaponEquipped()) return false;
+            activeCamera.gameObject.scene.path != "Assets/_Modules_/02_Levels/Level04/Imported/Scenes/SampleScene.unity") || droppedWeapon || (!fromInventory && !WeaponEquipped())) return false;
         InventoryItem entry = inventory.Find(x => x.id == WeaponId);
         CharacterController player = activeCamera.GetComponentInParent<CharacterController>();
         if (entry == null || entry.quantity != 1 || !player)
@@ -728,6 +1042,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             if (obstacle && !obstacle.transform.IsChildOf(player.transform))
             { Notify("前方空間不足，無法丟棄"); return false; }
 
+        if (fromInventory && !HasDropGround(player, position, clearance)) return false;
         GameObject world = null;
         try
         {
@@ -739,7 +1054,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             if (activeCamera.gameObject.scene.path == "Assets/_Modules_/02_Levels/Level04/Imported/Scenes/SampleScene.unity")
                 world.AddComponent<SDGAdventure.Level04.Level04ProximityHint>();
             world.SetActive(true);
-            pickup.Launch(forward * 1.0f + Vector3.up * .25f, player);
+            pickup.Launch(fromInventory ? Vector3.zero : forward + Vector3.up * .25f, player);
             droppedWeapon = pickup;
             if (!Consume(WeaponId, 1))
             {
@@ -755,7 +1070,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         {
             if (world) { world.SetActive(false); Destroy(world); }
             droppedWeapon = null;
-            if (!Has(WeaponId)) AddItem(WeaponId, "循環量子投射器");
+            if (!Has(WeaponId)) GrantItem(WeaponId, "循環量子投射器", 1, playPickup: false);
             Debug.LogException(ex);
             Notify("武器掉落失敗");
             return false;
@@ -770,8 +1085,8 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     {
         if (!pickup || droppedWeapon != pickup || Has(WeaponId)) return false;
         droppedWeapon = null;
+        if (Receive(WeaponId, "循環量子投射器", 1) != 1) { droppedWeapon = pickup; return false; }
         pickup.gameObject.SetActive(false);
-        AddItem(WeaponId, "循環量子投射器");
         Destroy(pickup.gameObject);
         return true;
     }
@@ -782,7 +1097,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     {
         if (droppedWeapon != pickup) return;
         droppedWeapon = null;
-        if (!Has(WeaponId)) AddItem(WeaponId, "循環量子投射器");
+        if (!Has(WeaponId)) GrantItem(WeaponId, "循環量子投射器", 1, playPickup: false);
     }
 
     private Transform FindMaterialVisual(string id)
@@ -889,7 +1204,14 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (activeCamera == null) return;
+        if (activeCamera && inventoryMenu == null) inventoryMenu = new InventoryMenu(this, ToggleInventory);
+        if (inventoryMenu != null)
+        {
+            var pause = activeCamera ? activeCamera.GetComponentInParent<PlayerPauseMenu>() : null;
+            inventoryMenu.Tick(activeCamera && !C3GridTerminal.IsViewing &&
+                !C3CompletionScreen.BlocksGameplayInputThisFrame && (!pause || pause.State == PlayerMenuState.Playing));
+        }
+        if (activeCamera == null || C3GridTerminal.IsViewing) return;
         bool aiming = !reloading && GameplayEnabled() && WeaponEquipped() &&
             (PlayerInputService.Instance == null || !PlayerInputService.Instance.GameplayActionsBlocked) &&
             (PlayerInputService.Instance != null ? PlayerInputService.Instance.SecondaryHeld :
@@ -897,8 +1219,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         activeCamera.fieldOfView = Mathf.Lerp(activeCamera.fieldOfView,
             aiming ? initialFov * 0.74f : initialFov, Time.deltaTime * 11f);
 
-        if (presentedId != CurrentSlotId() && !inventoryOpen)
-            BuildHeldModel();
+        if (!inventoryOpen) RefreshHeldAfterSlotsChanged();
         if (weaponModel != null)
         {
             bool showHeldWeapon = !CarryingLevel04TaskItem;
@@ -920,15 +1241,17 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             Transform parent = thirdPerson && worker && worker.ItemHand ? worker.ItemHand :
                 thirdPerson ? rig.transform : activeCamera.transform;
             bool handAttached = thirdPerson && worker && parent == worker.ItemHand;
+            // R5e only changes the imported Level03 FPS viewmodel offsets.
+            Vector3 fpsTarget = visual != null && visual.UsesR5ePresentation ? visual.FirstPersonTarget(aiming) :
+                aiming ? new Vector3(0f, -0.20f, 0.52f) : new Vector3(0.32f, -0.29f, 0.55f);
             if (weaponModel.transform.parent != parent)
             {
                 weaponModel.transform.SetParent(parent, false);
                 weaponModel.transform.localPosition = handAttached ? Vector3.zero : thirdPerson
-                    ? new Vector3(0.23f, 1.03f, 0.23f) : new Vector3(0.32f, -0.29f, 0.55f);
+                    ? new Vector3(0.23f, 1.03f, 0.23f) : visual != null && visual.UsesR5ePresentation
+                    ? fpsTarget : new Vector3(0.32f, -0.29f, 0.55f);
             }
-            Vector3 localTarget = handAttached ? Vector3.zero : thirdPerson ? new Vector3(0.23f, 1.03f, 0.23f) :
-                aiming ? new Vector3(0f, -0.20f, 0.52f) :
-                         new Vector3(0.32f, -0.29f, 0.55f);
+            Vector3 localTarget = handAttached ? Vector3.zero : thirdPerson ? new Vector3(0.23f, 1.03f, 0.23f) : fpsTarget;
             weaponModel.transform.localPosition = Vector3.Lerp(
                 weaponModel.transform.localPosition, localTarget, Time.deltaTime * 10f);
             weaponModel.transform.localRotation = thirdPerson
@@ -941,6 +1264,8 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         if (!WeaponEquipped() || reloading || Time.time < nextShotTime) return;
         if (ammoInMagazine <= 0)
         {
+            if (activeCamera != null && C3LevelAudio.HandlesWeaponAudio(activeCamera.gameObject.scene))
+                C3LevelAudio.PlayQuantumDryFire();
             PlayerInputService input = PlayerInputService.Instance;
             string reloadKey = input != null ? input.Keybindings.BindingDisplay("Gameplay", "Reload", 0) : "R";
             Notify("能量彈匣已用盡，按 " + reloadKey + " 更換");
@@ -951,9 +1276,13 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         ammoInMagazine--;
         totalShots++;
         nextShotTime = Time.time + 0.18f;
+        if (C3LevelAudio.HandlesWeaponAudio(activeCamera.gameObject.scene))
+            C3LevelAudio.PlayQuantumShot();
         Ray ray = new Ray(activeCamera.transform.position, activeCamera.transform.forward);
         Vector3 destination = ray.GetPoint(85f);
         bool surfaceHit = false;
+        Collider visualHitCollider = null;
+        Vector3 visualHitNormal = Vector3.zero;
         RaycastHit[] hits = Physics.RaycastAll(ray, 85f, ~0, QueryTriggerInteraction.Ignore);
         Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
         CharacterController player = activeCamera.GetComponentInParent<CharacterController>();
@@ -962,6 +1291,8 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             if (player != null && hit.collider.transform.IsChildOf(player.transform)) continue;
             destination = hit.point;
             surfaceHit = true;
+            visualHitCollider = hit.collider;
+            visualHitNormal = hit.normal;
             // Enemy damage uses the aim ray; the player's third-person body is excluded.
             BossHealth level04Boss = hit.collider.GetComponentInParent<BossHealth>();
             if (level04Boss != null && activeCamera.gameObject.scene.path == "Assets/_Modules_/02_Levels/Level04/Imported/Scenes/SampleScene.unity")
@@ -972,7 +1303,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         // One presentation path, driven by the unchanged hitscan result above.
         EcoQuantumWeaponView presentation = weaponModel != null
             ? weaponModel.GetComponent<EcoQuantumWeaponView>() : null;
-        if (presentation != null) presentation.OnShot(destination, surfaceHit);
+        if (presentation != null) presentation.OnShot(destination, surfaceHit, visualHitCollider, visualHitNormal);
     }
 
     private void ShootPlasma()
@@ -995,11 +1326,11 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         EcoQuantumWeaponView visual = weaponModel != null ? weaponModel.GetComponent<EcoQuantumWeaponView>() : null;
         if (visual != null) visual.BeginReload();
         float elapsed = 0f;
-        while (elapsed < 1.35f)
+        while (elapsed < EcoQuantumWeaponView.ReloadDuration)
         {
             if (!WeaponEquipped() || visual == null) { if (visual != null) visual.EndReload(); reloading = false; reloadRoutine = null; yield break; }
             elapsed += Time.deltaTime;
-            visual.SetReloadProgress(Mathf.Clamp01(elapsed / 1.35f));
+            visual.SetReloadProgress(Mathf.Clamp01(elapsed / EcoQuantumWeaponView.ReloadDuration));
             yield return null;
         }
         int amount = Mathf.Min(MagazineCapacity - ammoInMagazine, reserveAmmo);
@@ -1019,13 +1350,22 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         if (visual != null) visual.EndReload();
     }
 
-    private void BuildHeldModel()
+    private void ClearHeldModel()
     {
-        presentedId = CurrentSlotId();
-        if (weaponModel != null) { weaponModel.SetActive(false); Destroy(weaponModel); }
+        if (weaponModel != null)
+        {
+            weaponModel.SetActive(false);
+            Destroy(weaponModel);
+        }
         weaponModel = null;
-        string selected = CurrentSlotId();
-        if (activeCamera == null || string.IsNullOrEmpty(selected) || !Has(selected)) return;
+        presentedId = null;
+    }
+
+    private void BuildHeldModel(string selected)
+    {
+        bool alreadyHeldWeapon = weaponModel && weaponModel.GetComponent<EcoQuantumWeaponView>();
+        ClearHeldModel();
+        presentedId = selected;
         weaponModel = new GameObject(selected == WeaponId ?
             "EcoQuantumProjector_ViewModel" : "HeldInventoryItem");
         weaponModel.transform.SetParent(activeCamera.transform, false);
@@ -1056,10 +1396,13 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         EcoQuantumWeaponView appearance = weaponModel.AddComponent<EcoQuantumWeaponView>();
         appearance.AttachTo(activeCamera.transform);
         appearance.SetVisible(true);
+        if (!alreadyHeldWeapon && C3LevelAudio.HandlesWeaponAudio(activeCamera.gameObject.scene))
+            C3LevelAudio.PlayQuantumEquip();
         if (activeCamera.gameObject.scene.path == "Assets/_Modules_/02_Levels/Level04/Imported/Scenes/SampleScene.unity" &&
             activeCamera.GetComponentInParent<SDGAdventure.CompletePlayer.CompletePlayerWorkerAppearance>())
             weaponModel.AddComponent<SDGAdventure.Level04.Level04WeaponPose>().Bind(activeCamera);
-        weaponModel.transform.localPosition = new Vector3(0.32f, -0.29f, 0.55f);
+        weaponModel.transform.localPosition = appearance.UsesR5ePresentation ? appearance.FirstPersonTarget(false) :
+            new Vector3(0.32f, -0.29f, 0.55f);
     }
 
     private void AddGunPart(PrimitiveType type, string name, Vector3 pos,
@@ -1101,30 +1444,31 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
         return (selectedSlot == index && !CarryingLevel04TaskItem ? "▼ " : "") + binding + "  " + name;
     }
 
+    private GUISkin inventorySkin;
+    private GUIStyle inventoryBoxStyle;
     private void OnGUI()
     {
-        if (Instance != this || activeCamera == null) return;
+        if (Instance != this || inventoryOpen || activeCamera == null || C3GridTerminal.IsViewing) return;
         PlayerPauseMenu menu = activeCamera.GetComponentInParent<PlayerPauseMenu>();
         if (menu != null && menu.State != PlayerMenuState.Playing) return;
-        Font font = PlayerGuiFont.Load();
-        if (GUI.skin != null && font != null) GUI.skin.font = font;
+        if (inventorySkin != GUI.skin)
+        {
+            inventorySkin = GUI.skin;
+            Font font = PlayerGuiFont.Load();
+            inventoryBoxStyle = new GUIStyle(inventorySkin.box) { font = font };
+        }
         if (C3CompletionScreen.BlocksGameplayInputThisFrame && !inventoryOpen)
             return;
         int width = Screen.width, height = Screen.height;
-        if (!QuickbarSuppressed) for (int i = 0; i < 5; i++)
-        {
-            float x = width * 0.5f - 250f + i * 100f;
-            GUI.Box(new Rect(x, height - 70f, 98f, 54f), QuickSlotDisplay(i));
-        }
         if (WeaponEquipped())
         {
             GUI.Box(new Rect(12, height - 80, 200, 50),
                 "槍內 " + ammoInMagazine + "/" + MagazineCapacity +
-                "  |  備用 " + reserveAmmo);
+                "  |  備用 " + reserveAmmo, inventoryBoxStyle);
         }
 
         if (Time.unscaledTime < messageEnd)
-            GUI.Box(new Rect(width * 0.5f - 250, 55, 500, 40), message);
+            GUI.Box(new Rect(width * 0.5f - 250, 55, 500, 40), message, inventoryBoxStyle);
 
         if (GameplayEnabled() && activeCamera != null)
         {
@@ -1135,7 +1479,7 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
             if (nearby != null)
             {
                 GUI.Box(new Rect(width * 0.5f - 230, height - 165, 460, 42),
-                    "附近發現：" + nearby.MaterialDisplayName + "｜" + nearby.Prompt);
+                    "附近發現：" + nearby.MaterialDisplayName + "｜" + nearby.Prompt, inventoryBoxStyle);
             }
             else if (Physics.Raycast(activeCamera.transform.position,
                 activeCamera.transform.forward, out RaycastHit target, 3.5f,
@@ -1145,34 +1489,9 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
                     target.collider.GetComponentInParent<EcoWorkshopInteractable>();
                 if (bench != null && bench.isActiveAndEnabled && !bench.IsMaterialCache)
                     GUI.Box(new Rect(width * 0.5f - 190, height - 165, 380, 42),
-                        bench.Prompt);
+                        bench.Prompt, inventoryBoxStyle);
             }
         }
-        if (!inventoryOpen) return;
-
-        float px = width * 0.5f - 270, py = Mathf.Max(30, height * 0.5f - 260);
-        string carriedTask = CarriedTaskItemText;
-        float taskOffset = string.IsNullOrEmpty(carriedTask) ? 0f : 24f;
-        GUI.Box(new Rect(px, py, 540, 520 + taskOffset), "背包 INVENTORY");
-        GUI.Label(new Rect(px + 24, py + 36, 490, 24),
-            "先選擇快捷欄，背包開啟後點選物品裝備。");
-        if (taskOffset > 0f) GUI.Label(new Rect(px + 24, py + 62, 490, 24), carriedTask);
-        for (int i = 0; i < inventory.Count && i < 12; i++)
-        {
-            InventoryItem entry = inventory[i];
-            if (GUI.Button(new Rect(px + 24, py + 66 + taskOffset + i * 32f, 488, 29),
-                entry.name + "  ×" + entry.quantity))
-            {
-                AssignQuickSlot(selectedSlot, entry.id);
-            }
-        }
-        if (GUI.Button(new Rect(px + 24, py + 452 + taskOffset, 231, 36),
-            "清空目前快捷欄（空手）"))
-        {
-            AssignQuickSlot(selectedSlot, null);
-        }
-        if (GUI.Button(new Rect(px + 283, py + 452 + taskOffset, 229, 36), "關閉背包"))
-            ToggleInventory();
     }
 }
 
@@ -1258,6 +1577,7 @@ public sealed class EcoMaterialWorldPickup : C3Interactable
     private Rigidbody body;
     private BoxCollider volume;
     private bool committed;
+    internal string CheckpointId => itemId;
     public override string DisplayName => itemName;
 
     public bool Prepare(EcoAdventureRuntime runtime, string id, string name, Transform source,

@@ -15,7 +15,7 @@ namespace C3TreasurePuzzle
         private Light faultLight;
         private float faultIntensity;
         private Coroutine startup;
-        private AudioSource motorAudio;
+        internal bool MotorStarted => motorActive && isActiveAndEnabled;
         private bool motorActive;
         private C3RecyclingLine line;
         public bool MotorActive => line && line.IsOperational;
@@ -38,14 +38,6 @@ namespace C3TreasurePuzzle
             GameObject fault=GameObject.Find("Red_EntryFault");
             if (fault) faultLight=fault.GetComponent<Light>();
             if (faultLight) faultIntensity=faultLight.intensity;
-            GameObject ambient=GameObject.Find("DormantFactoryAmbientHum");
-            AudioSource source=ambient?ambient.GetComponent<AudioSource>():null;
-            if (source && source.clip)
-            {
-                motorAudio=gameObject.AddComponent<AudioSource>(); motorAudio.clip=source.clip;
-                motorAudio.loop=true; motorAudio.playOnAwake=false; motorAudio.spatialBlend=.8f;
-                motorAudio.volume=.14f; motorAudio.pitch=1.35f; motorAudio.maxDistance=15f;
-            }
             if (!GetComponent<EcoFactoryWorkshop>()) gameObject.AddComponent<EcoFactoryWorkshop>();
             if (!GetComponent<C3ReferenceFactoryEnvironment>()) gameObject.AddComponent<C3ReferenceFactoryEnvironment>();
             if (!GetComponent<C3RecyclingLineGeometry>()) gameObject.AddComponent<C3RecyclingLineGeometry>();
@@ -60,23 +52,29 @@ namespace C3TreasurePuzzle
             if (!device) return;
             device.Activated += BeginStartup;
             if (device.FactoryState == C3FactoryState.Starting && startup == null) BeginStartup();
-            if (motorActive && motorAudio && motorAudio.clip && !motorAudio.isPlaying) motorAudio.Play();
+            if (motorActive || device.FactoryState >= C3FactoryState.Running) StartMotor();
         }
         private void OnDisable()
         {
             if (device) device.Activated -= BeginStartup;
             if (startup != null) StopCoroutine(startup);
             startup = null;
-            if (motorAudio) motorAudio.Stop();
-        }
-        private void OnDestroy()
-        {
-            if (motorAudio) Destroy(motorAudio);
         }
 
         private void BeginStartup()
         {
             if (startup == null) startup = StartCoroutine(StartupSequence());
+        }
+
+        private void LateUpdate()
+        {
+            // Save restoration can set the factory phase without replaying activation.
+            if (!motorActive && device && device.FactoryState >= C3FactoryState.Running) StartMotor();
+        }
+
+        private void StartMotor()
+        {
+            motorActive = true;
         }
 
         private IEnumerator StartupSequence()
@@ -97,8 +95,7 @@ namespace C3TreasurePuzzle
             }
             for (int i = 0; i < factoryLights.Length; i++)
                 if (factoryLights[i]) factoryLights[i].intensity = lightLevels[i];
-            motorActive = true;
-            if (motorAudio && motorAudio.clip && !motorAudio.isPlaying) motorAudio.Play();
+            StartMotor();
             yield return new WaitForSeconds(motorStartSeconds);
             device.NotifyStartupFinished();
             startup = null;

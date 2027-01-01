@@ -11,7 +11,6 @@ namespace SDGAdventure.Experience
     public static class SDGExperienceBootstrap
     {
         public const string Level01Path = "Assets/_Modules_/02_Levels/Level01/Imported/Scenes/WTF.unity";
-        public const string Level02Path = "Assets/_Modules_/02_Levels/Level02/Imported/Scenes/SampleScene.unity";
         public const string Level04Path = "Assets/_Modules_/02_Levels/Level04/Imported/Scenes/SampleScene.unity";
         public const int BossTargetHP = 30;
         private const string HostName = "SDG_ExperienceEnhancements_v1";
@@ -39,7 +38,7 @@ namespace SDGAdventure.Experience
         {
             if (!scene.IsValid() || !scene.isLoaded) return;
             string path = scene.path.Replace('\\', '/');
-            int level = path == Level01Path ? 1 : path == Level02Path ? 2 : path == Level04Path ? 4 : 0;
+            int level = path == Level01Path ? 1 : path == Level04Path ? 4 : 0;
             if (level == 0) return;
 
             foreach (GameObject root in scene.GetRootGameObjects())

@@ -206,8 +206,10 @@ namespace C3TreasurePuzzle
             if (!Powered)
             {
                 game.Notify("材料檢測台尚未供電，請先啟動工廠");
+                C3LevelAudio.Play("Error", true);
                 return;
             }
+            C3LevelAudio.Play("Confirm", true);
             if (game.weaponCrafted)
             {
                 game.Notify("材料檢測完成：量子武器已組裝成功");
