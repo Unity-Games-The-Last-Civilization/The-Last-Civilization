@@ -99,8 +99,15 @@ namespace C3TreasurePuzzle
             PlayerViewPreference.Mode = PlayerViewMode.FirstPerson;
             perspective = GetComponent<PlayerPerspectiveRig>();
             if (perspective == null) perspective = gameObject.AddComponent<PlayerPerspectiveRig>();
-            C3WorkerAppearance.Install(gameObject);
+            // Keep the original head references for the controller, but exclude the
+            // legacy skin and shadow from the perspective rig's renderer baseline.
+            Transform legacy = transform.Find("fk");
+            if (legacy)
+                foreach (Renderer renderer in legacy.GetComponentsInChildren<Renderer>(true))
+                    renderer.enabled = false;
             perspective.Bind(viewTransform);
+            if (!GetComponent<SDGAdventure.CompletePlayer.CompletePlayerWorkerAppearance>())
+                gameObject.AddComponent<SDGAdventure.CompletePlayer.CompletePlayerWorkerAppearance>();
             // C3-only near-plane protection after lean/orbit, before weapon posing.
             // Movement dimensions and the shared third-person solver stay unchanged.
             if (!GetComponent<C3FactoryCameraClearance>())

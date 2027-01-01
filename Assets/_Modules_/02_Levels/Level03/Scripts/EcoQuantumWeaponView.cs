@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using C3TreasurePuzzle;
 using SDGAdventure.SharedPlayer;
+using SDGAdventure.CompletePlayer;
 
 // Layered hard-surface first-person rifle, built as one reusable camera-attached
 // object. No collider and no second camera; ADS still uses the existing camera.
@@ -20,13 +21,7 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
     private bool reloadActive;
     private float reloadProgress;
     private readonly List<Material> ownedMaterials = new List<Material>();
-    private sealed class FpsPaletteSlot
-    {
-        public Renderer Renderer;
-        public Material[] Original, Preview;
-    }
-    private readonly List<FpsPaletteSlot> fpsPalette = new List<FpsPaletteSlot>();
-    private bool fpsPaletteApplied;
+    private bool lightingInThirdPerson;
     private Material holoRearLens;
     private Camera holoCamera;
     private static EcoQuantumWeaponView activeHoloView;
@@ -54,14 +49,24 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
     // R5e approved preview: independent camera-space composition, not player scale.
     private const float R5eFpsScale=.63f;
     internal bool UsesR5ePresentation => calibratedImported && cameraMount &&
-        C3M4A1ShotVfx.IsLevel03(cameraMount.gameObject.scene);
+        EcoAdventureRuntime.SupportsQuantumRifle(cameraMount.gameObject.scene);
     private float FpsScale => UsesR5ePresentation?R5eFpsScale:calibratedImported?ImportedFpsScale:1f;
-    internal Vector3 FirstPersonTarget(bool ads) => UsesR5ePresentation
-        ? (ads?new Vector3(0f,holoRearLens?-HoloRearCenter.y*R5eFpsScale:-.095f,.58f):new Vector3(.31f,-.24f,.65f))
-        : (ads?new Vector3(0f,-.20f,.52f):new Vector3(.32f,-.29f,.55f));
-    private Transform fpsHands, fpsRightSleeve, fpsLeftSleeve;
+    internal Vector3 FirstPersonTarget(bool ads)
+    {
+        if (!UsesR5ePresentation)
+            return ads ? new Vector3(0f, -.20f, .52f) : new Vector3(.32f, -.29f, .55f);
+        if (!ads) return new Vector3(.31f, -.24f, .65f);
+        if (!holoRearLens || !holoCamera) return new Vector3(0f, -.095f, .58f);
+
+        // Align the rear lens with the eye while keeping its rim beyond the near plane.
+        float eyeRelief = Mathf.Max(.1537f, holoCamera.nearClipPlane + .05f);
+        return Vector3.forward * eyeRelief - HoloRearCenter * R5eFpsScale;
+    }
+    private Transform fpsHands;
     private PlayerPerspectiveRig thirdPersonRig;
-    private C3TreasurePuzzle.C3WorkerAppearance worker;
+    private CompletePlayerWorkerAppearance worker;
+    private C3FirstPersonController controller;
+    private bool ownsPose;
     private bool thirdPerson;
     private float adsBlend;
     private readonly RaycastHit[] aimHits=new RaycastHit[48];
@@ -101,7 +106,11 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
     {
         // Runtime calls this for BOTH modes; FPS ADS must update too.
         aiming=isAiming;
-        ApplyFpsPalette(UsesR5ePresentation && !enabledValue);
+        if (viewmodelLight != null && lightingInThirdPerson != enabledValue)
+        {
+            lightingInThirdPerson = enabledValue;
+            UpdateViewmodelLighting(!enabledValue);
+        }
         if(enabledValue || !isAiming)ClearHoloReticle();
         if(!enabledValue || !rig || !visible || !rifle)
         {
@@ -110,7 +119,8 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
             return;
         }
         thirdPersonRig=rig;thirdPerson=true;aiming=isAiming;
-        if(!worker)worker=rig.GetComponent<C3TreasurePuzzle.C3WorkerAppearance>();
+        if (!worker) worker = rig.GetComponent<CompletePlayerWorkerAppearance>();
+        if (!controller) controller = rig.GetComponent<C3FirstPersonController>();
         // Parent handoff is immediate; final position/rotation have one writer
         // below, after this frame's camera collision/orbit correction.
         if(transform.parent!=rig.transform)transform.SetParent(rig.transform,true);
@@ -119,7 +129,13 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
         rifle.transform.localPosition=Vector3.zero;
         rifle.transform.localRotation=Quaternion.identity;
         rifle.transform.localScale=Vector3.one*(calibratedImported?ImportedThirdScale:.65f);
-        if(worker && worker.isActiveAndEnabled)worker.SetWeaponPresentation(this,true);
+        // Level04WeaponPose owns that level's arms. In C3 the view also handles
+        // cover clearance, lean and reload before the shared skeleton syncs.
+        if (controller && worker && worker.isActiveAndEnabled)
+        {
+            worker.SetWeaponPoseOwner(this);
+            ownsPose = true;
+        }
     }
 
     private void LateUpdate()
@@ -139,10 +155,19 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
         }
         ClearHoloReticle();
         if(!thirdPersonRig || !cameraMount)return;
+        // The existing Level04 pose component solves its own grips at order 600.
+        if (GetComponent<SDGAdventure.Level04.Level04WeaponPose>()) return;
         adsBlend=Mathf.MoveTowards(adsBlend,aiming?1f:0f,Time.deltaTime*6f);
-        Transform anchor=worker?worker.PrepareWeaponAnchor(thirdPersonRig.CameraFlatForward,adsBlend,calibratedImported):null;
-        Vector3 position=anchor?anchor.position:thirdPersonRig.transform.position+Vector3.up*1.3f+
-            thirdPersonRig.CameraFlatRight*.22f+thirdPersonRig.CameraFlatForward*.35f;
+        Vector3 position = thirdPersonRig.transform.position + Vector3.up * 1.3f +
+            thirdPersonRig.CameraFlatRight * .22f + thirdPersonRig.CameraFlatForward * .35f;
+        if (ownsPose && worker.HasWorker)
+        {
+            ShoulderRifle();
+            Vector3 shoulders = (worker.LeftShoulder.position + worker.RightShoulder.position) * .5f;
+            position = shoulders + thirdPersonRig.CameraFlatRight * Mathf.Lerp(.11f, .09f, adsBlend)
+                + thirdPersonRig.CameraFlatForward * Mathf.Lerp(.39f, .37f, adsBlend)
+                + Vector3.up * Mathf.Lerp(.045f, .065f, adsBlend);
+        }
         Ray ray=new Ray(cameraMount.position,cameraMount.forward);
         float nearest=85f;
         int count=Physics.RaycastNonAlloc(ray,aimHits,nearest,~0,QueryTriggerInteraction.Ignore);
@@ -159,7 +184,7 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
         // A point behind the held model at very close range must not flip it
         // through the torso. This is visual-only; Shoot still uses its own ray.
         if(Vector3.Dot(direction,ray.direction)<.15f)direction=ray.direction;
-        float lean=worker?worker.WeaponLeanAmount:0f;
+        float lean = controller ? controller.VisualLeanAmount : 0f;
         Quaternion aimed=Quaternion.LookRotation(direction.normalized,Vector3.up)*
             Quaternion.Euler(0,0,-lean*12f);
         // This third-person rifle extends .66m beyond its grip. Near a wall,
@@ -185,17 +210,63 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
         float pose = ReloadPose();
         Vector3 finalPosition=position-thirdPersonRig.CameraFlatForward*(.20f*obstructionBlend) - Vector3.up * (.16f * pose);
         Quaternion finalRotation=Quaternion.Slerp(aimed,highReady,obstructionBlend) * Quaternion.Euler(18f * pose, 0f, 25f * pose);
-        if(calibratedImported && worker)
-            finalPosition=worker.FitWeaponAnchor(finalPosition, finalRotation, ImportedThirdScale,
-                primaryGrip.localPosition, supportGrip.localPosition);
+        if (ownsPose && worker.HasWorker)
+        {
+            // Keep both grips within the reach of the shared proxy arms.
+            for (int i = 0; i < 5; i++)
+            {
+                finalPosition = FitGrip(finalPosition, finalRotation, worker.RightShoulder, worker.RightElbow, worker.RightHand, primaryGrip);
+                finalPosition = FitGrip(finalPosition, finalRotation, worker.LeftShoulder, worker.LeftElbow, worker.LeftHand, supportGrip);
+                if (rightArm != null)
+                {
+                    finalPosition = rightArm.Fit(finalPosition, finalRotation, primaryGrip, rifle.transform.localScale.x);
+                    finalPosition = leftArm.Fit(finalPosition, finalRotation, supportGrip, rifle.transform.localScale.x);
+                }
+            }
+        }
         transform.SetPositionAndRotation(finalPosition, finalRotation);
-        if(worker)worker.ApplyWeaponHands(this,primaryGrip,supportGrip);
+        if (ownsPose && worker.HasWorker)
+        {
+            SolveArm(worker.RightShoulder, worker.RightElbow, worker.RightHand, primaryGrip, 1);
+            SolveArm(worker.LeftShoulder, worker.LeftElbow, worker.LeftHand, supportGrip, -1);
+        }
         FlushR5eShot();
+    }
+
+    private Vector3 FitGrip(Vector3 position, Quaternion rotation, Transform shoulder, Transform elbow, Transform hand, Transform grip)
+    {
+        Vector3 offset = rotation * Vector3.Scale(grip.localPosition, rifle.transform.localScale);
+        float reach = elbow.localPosition.magnitude + hand.localPosition.magnitude - .025f;
+        return shoulder.position + Vector3.ClampMagnitude(position + offset - shoulder.position, reach) - offset;
+    }
+
+    private void SolveArm(Transform shoulder, Transform elbow, Transform hand, Transform grip, int side)
+    {
+        float upper = elbow.localPosition.magnitude;
+        float lower = hand.localPosition.magnitude;
+        Vector3 delta = grip.position - shoulder.position;
+        float distance = Mathf.Clamp(delta.magnitude, .03f, upper + lower - .002f);
+        Vector3 direction = delta.sqrMagnitude > .0001f ? delta.normalized : thirdPersonRig.CameraFlatForward;
+        Vector3 pole = Vector3.ProjectOnPlane(thirdPersonRig.CameraFlatRight * side - Vector3.up * .35f
+            - thirdPersonRig.CameraFlatForward * .15f, direction);
+        if (pole.sqrMagnitude < .0001f) pole = Vector3.ProjectOnPlane(Vector3.up, direction);
+        float along = (upper * upper - lower * lower + distance * distance) / (2f * distance);
+        float height = Mathf.Sqrt(Mathf.Max(0f, upper * upper - along * along));
+        Vector3 bend = direction * along + pole.normalized * height;
+        shoulder.rotation = Quaternion.FromToRotation(Vector3.down, bend);
+        elbow.rotation = Quaternion.FromToRotation(Vector3.down, direction * distance - bend);
+        hand.rotation = grip.rotation;
     }
 
     private void ReleaseGripPose()
     {
-        if(worker)worker.SetWeaponPresentation(this,false);
+        if (ownsPose && worker)
+        {
+            rightArm?.Release();
+            leftArm?.Release();
+            worker.SetWeaponPoseOwner(null);
+        }
+        ownsPose = false;
         thirdPerson=false;thirdPersonRig=null;adsBlend=0f;obstructionBlend=0f;
     }
 
@@ -244,10 +315,11 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
             supportGrip.localPosition=leftGrip;
             muzzle.localPosition=root.InverseTransformPoint(markedMuzzle.position);
             rifle.transform.localScale=Vector3.one*FpsScale;
-            if(UsesR5ePresentation)BuildFpsPalette(importedVisual);
+            if(UsesR5ePresentation)BuildHeldPalette(importedVisual);
             BuildFirstPersonHands(root);
         }
-        if(UsesR5ePresentation)realisticVfx=gameObject.AddComponent<C3M4A1ShotVfx>();
+        if (UsesR5ePresentation && C3M4A1ShotVfx.IsLevel03(cameraMount.gameObject.scene))
+            realisticVfx = gameObject.AddComponent<C3M4A1ShotVfx>();
         if(!realisticVfx || !realisticVfx.Ready)
         {
             shotVfx=gameObject.AddComponent<EcoQuantumShotVfx>();
@@ -268,10 +340,10 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
         }
     }
 
-    private void BuildFpsPalette(Transform importedVisual)
+    private void BuildHeldPalette(Transform importedVisual)
     {
-        // The approved preview used graphite tones. Clone only the held FPS
-        // renderer materials; third person, pickup, workshop and FBX stay R3.
+        // The approved preview used graphite tones. Clone only the held
+        // renderer materials for both views; pickup, workshop and FBX stay R3.
         var clones=new Dictionary<Material,Material>();
         Shader holoShader=Resources.Load<Shader>("C3M4A1_R5g_HoloSight");
         if(!holoShader || !holoShader.isSupported)
@@ -316,23 +388,14 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
                     clone.color=color;
                     if(clone.HasProperty("_Metallic"))clone.SetFloat("_Metallic",metal);
                     if(clone.HasProperty("_Glossiness"))clone.SetFloat("_Glossiness",smooth);
-                    if(clone.HasProperty("_EmissionColor"))clone.SetColor("_EmissionColor",Color.black);
+                    if (clone.HasProperty("_EmissionColor")) clone.SetColor("_EmissionColor", Color.black);
                     clone.DisableKeyword("_EMISSION");
                     clones.Add(source,clone);ownedMaterials.Add(clone);
                 }
                 preview[i]=clone;
             }
-            fpsPalette.Add(new FpsPaletteSlot{Renderer=renderer,Original=original,Preview=preview});
+            renderer.sharedMaterials = preview;
         }
-        ApplyFpsPalette(true);
-    }
-
-    private void ApplyFpsPalette(bool value)
-    {
-        if(fpsPaletteApplied==value || fpsPalette.Count==0)return;
-        foreach(FpsPaletteSlot slot in fpsPalette)
-            if(slot.Renderer)slot.Renderer.sharedMaterials=value?slot.Preview:slot.Original;
-        fpsPaletteApplied=value;
     }
 
     private void ClearHoloReticle()
@@ -354,7 +417,7 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
 
     private void UpdateHoloReticle()
     {
-        if(!holoRearLens || !holoCamera || !UsesR5ePresentation || !fpsPaletteApplied ||
+        if(!holoRearLens || !holoCamera || !UsesR5ePresentation ||
             !visible || !aiming || reloadActive || UsesThirdPersonPresentation)
         {ClearHoloReticle();return;}
         Transform r=rifle.transform;
@@ -375,67 +438,185 @@ public sealed class EcoQuantumWeaponView : MonoBehaviour
         activeHoloView=this;
     }
 
+    // The arm-only mesh keeps the FBX bind poses and submesh order. The full
+    // body remains under the perspective rig and never enters the viewmodel.
+    private Arm rightArm, leftArm, fpsRight, fpsLeft;
+    private Transform chest, neck;
+
+    // The shared locomotion pass restores the spine every frame. Offset only
+    // the upper torso for a shouldered stance, keeping the head facing aim.
+    private void ShoulderRifle()
+    {
+        if (!chest || !neck) return;
+        Quaternion headDirection = neck.rotation;
+        chest.rotation = Quaternion.AngleAxis(32f, Vector3.up) * chest.rotation;
+        neck.rotation = headDirection;
+        worker.RightShoulder.position = rightArm.upper.position;
+        worker.LeftShoulder.position = leftArm.upper.position;
+    }
+
     private void BuildFirstPersonHands(Transform root)
     {
-        fpsHands=visualArt.Group(root,"R3_FirstPersonHands",Vector3.zero);
-        if(UsesR5ePresentation)
+        worker = cameraMount.GetComponentInParent<CompletePlayerWorkerAppearance>();
+        if (!worker) return;
+        var mesh = Resources.Load<Mesh>("C3SharedArms");
+        foreach (var skin in worker.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
-            // Small graphite work gloves and amber sleeves; visual-only held model.
-            // Palms follow the existing calibrated grip markers, not camera space.
-            Vector3 right=primaryGrip.localPosition+new Vector3(.018f,-.016f,-.03f);
-            Vector3 left=supportGrip.localPosition+new Vector3(-.018f,-.035f,.035f);
-            visualArt.Part(fpsHands,"R5e_RightPalm",right,new Vector3(.135f,.185f,.145f),"dark",PrimitiveType.Sphere);
-            visualArt.Part(fpsHands,"R5e_LeftPalm",left,new Vector3(.125f,.13f,.225f),"dark",PrimitiveType.Sphere);
-            for(int i=0;i<4;i++)
+            if (!skin.sharedMesh || skin.sharedMesh.name != "main body.001") continue;
+            var bones = skin.bones;
+            if (!mesh || bones.Length != mesh.bindposes.Length) break;
+            chest = System.Array.Find(bones, t => t.name == "spine.002");
+            neck = System.Array.Find(bones, t => t.name == "spine.004");
+            rightArm = new Arm(bones, 1);
+            leftArm = new Arm(bones, -1);
+            fpsHands = visualArt.Group(root, "C3_SharedArms", Vector3.zero);
+            var copies = new Dictionary<string, Transform>();
+            foreach (var arm in new[] { rightArm, leftArm })
             {
-                visualArt.Part(fpsHands,"R5e_RightFinger_"+i,right+new Vector3(-.042f,.049f-i*.032f,.043f),
-                    new Vector3(.058f,.037f,.098f),"dark",PrimitiveType.Sphere,new Vector3(0,-20,0));
-                visualArt.Part(fpsHands,"R5e_LeftFinger_"+i,left+new Vector3(.048f,.060f,-.077f+i*.048f),
-                    new Vector3(.067f,.092f,.041f),"dark",PrimitiveType.Sphere,new Vector3(0,0,-24));
+                Transform copy = Instantiate(arm.upper, fpsHands, false);
+                copy.name = arm.upper.name;
+                copy.localScale = arm.upper.lossyScale;
+                foreach (var bone in copy.GetComponentsInChildren<Transform>(true))
+                    copies.Add(bone.name, bone);
             }
-            var sleeveMaterial=new Material(visualArt.Paint("yellow")){name="R5e amber work sleeve",color=new Color(.48f,.31f,.08f)};
-            ownedMaterials.Add(sleeveMaterial);
-            fpsRightSleeve=visualArt.Part(fpsHands,"RightSleeve",Vector3.zero,Vector3.one,"yellow",PrimitiveType.Capsule);
-            fpsLeftSleeve=visualArt.Part(fpsHands,"LeftSleeve",Vector3.zero,Vector3.one,"yellow",PrimitiveType.Capsule);
-            fpsRightSleeve.GetComponent<Renderer>().sharedMaterial=sleeveMaterial;
-            fpsLeftSleeve.GetComponent<Renderer>().sharedMaterial=sleeveMaterial;
+            var mapped = System.Array.ConvertAll(bones, bone =>
+                copies.TryGetValue(bone.name, out var copy) ? copy : fpsHands);
+            fpsRight = new Arm(mapped, 1);
+            fpsLeft = new Arm(mapped, -1);
+            var sleeves = fpsHands.gameObject.AddComponent<SkinnedMeshRenderer>();
+            sleeves.sharedMesh = mesh;
+            sleeves.bones = mapped;
+            sleeves.rootBone = fpsHands;
+            sleeves.sharedMaterials = skin.sharedMaterials;
+            sleeves.updateWhenOffscreen = true;
+            sleeves.shadowCastingMode = ShadowCastingMode.Off;
+            if (C3M4A1ShotVfx.IsLevel03(cameraMount.gameObject.scene))
+                gameObject.AddComponent<FinalGrip>().view = this;
+            else
+                PrepareViewmodelLighting(root);
+            return;
         }
-        else
+        Debug.LogError("M4A1 requires the CompletePlayer arm mesh and matching skeleton.", this);
+    }
+
+    // CompletePlayer copies proxy directions at order 700. Its proxies have
+    // different lengths and no palm orientation. Finish on the actual bones.
+    [DefaultExecutionOrder(750)]
+    private sealed class FinalGrip : MonoBehaviour
+    {
+        internal EcoQuantumWeaponView view;
+        private void LateUpdate()
         {
-            visualArt.Part(fpsHands,"RightGlove",primaryGrip.localPosition,new Vector3(.13f,.14f,.12f),"yellow",PrimitiveType.Capsule);
-            visualArt.Part(fpsHands,"LeftGlove",supportGrip.localPosition,new Vector3(.13f,.14f,.12f),"yellow",PrimitiveType.Capsule,new Vector3(90,0,0));
-            fpsRightSleeve=visualArt.Part(fpsHands,"RightSleeve",Vector3.zero,Vector3.one,"dark",PrimitiveType.Capsule);
-            fpsLeftSleeve=visualArt.Part(fpsHands,"LeftSleeve",Vector3.zero,Vector3.one,"dark",PrimitiveType.Capsule);
+            if (!view || !view.ownsPose || !view.UsesThirdPersonPresentation) return;
+            view.rightArm.Pose(view.primaryGrip, false);
+            view.leftArm.Pose(view.supportGrip, false);
         }
-        foreach(Renderer renderer in fpsHands.GetComponentsInChildren<Renderer>(true))
-            renderer.shadowCastingMode=ShadowCastingMode.Off;
+    }
+
+    private sealed class Arm
+    {
+        internal readonly Transform upper;
+        private readonly Transform elbow, wrist;
+        private readonly int side;
+        private readonly List<(Transform bone, Quaternion rest, Quaternion curled)> fingers = new();
+
+        internal Arm(Transform[] bones, int side)
+        {
+            this.side = side;
+            string suffix = side > 0 ? ".R" : ".L";
+            upper = System.Array.Find(bones, t => t.name == "upper_arm" + suffix);
+            elbow = System.Array.Find(bones, t => t.name == "forearm" + suffix);
+            wrist = System.Array.Find(bones, t => t.name == "hand" + suffix);
+            foreach (var t in wrist.GetComponentsInChildren<Transform>())
+            {
+                if (!t.name.StartsWith("f_")) continue;
+                float curl = t.name.Contains(".01.") ? 53f : 40f;
+                fingers.Add((t, t.localRotation, t.localRotation * Quaternion.Euler(curl, 0, 0)));
+            }
+        }
+
+        internal void Release()
+        {
+            foreach (var finger in fingers)
+                if (finger.bone) finger.bone.localRotation = finger.rest;
+        }
+
+        // Offsets from the authored marker to the wrist, in character metres.
+        private Vector3 WristOffset => side > 0 ? new Vector3(.038f, -.012f, -.098f)
+            : new Vector3(-.024f, -.05f, -.108f);
+
+        internal Vector3 Fit(Vector3 pivot, Quaternion rotation, Transform grip, float scale)
+        {
+            Vector3 offset = rotation * (grip.localPosition * scale + WristOffset);
+            float reach = Vector3.Distance(upper.position, elbow.position)
+                + Vector3.Distance(elbow.position, wrist.position) - .012f;
+            return upper.position + Vector3.ClampMagnitude(pivot + offset - upper.position, reach) - offset;
+        }
+
+        internal void Pose(Transform grip, bool fps)
+        {
+            Transform gun = grip.parent;
+            Vector3 target = grip.position + gun.rotation * WristOffset * (fps ? gun.lossyScale.x : 1f);
+            float a = Vector3.Distance(upper.position, elbow.position);
+            float b = Vector3.Distance(elbow.position, wrist.position);
+            Vector3 pole = gun.right * side * .45f - gun.up - gun.forward * .4f;
+            if (fps)
+            {
+                Vector3 back = (gun.right * side * .7f - gun.up * 1.1f - gun.forward * 1.4f).normalized;
+                upper.position = target + back * (a + b) * .94f;
+            }
+            Vector3 delta = target - upper.position;
+            float d = Mathf.Clamp(delta.magnitude, Mathf.Abs(a - b) + .001f, a + b - .001f);
+            float along = (a * a - b * b + d * d) / (2 * d);
+            Vector3 bend = Vector3.ProjectOnPlane(pole, delta).normalized;
+            Vector3 joint = upper.position + delta.normalized * along
+                + bend * Mathf.Sqrt(Mathf.Max(0, a * a - along * along));
+            upper.rotation = Quaternion.LookRotation(gun.forward, joint - upper.position);
+            upper.rotation = Quaternion.FromToRotation(elbow.position - upper.position, joint - upper.position) * upper.rotation;
+            elbow.rotation = Quaternion.LookRotation(gun.up, target - elbow.position);
+            elbow.rotation = Quaternion.FromToRotation(wrist.position - elbow.position, target - elbow.position) * elbow.rotation;
+            wrist.rotation = Quaternion.LookRotation(gun.up, gun.forward);
+            foreach (var finger in fingers) finger.bone.localRotation = finger.curled;
+        }
+    }
+
+    // Supply a local light probe for the dark Level04 entrance. Only the held
+    // rifle and its hands use it. No scene lights or shared materials are edited.
+    private MaterialPropertyBlock viewmodelLight;
+    private Renderer[] viewmodelRenderers;
+
+    private void PrepareViewmodelLighting(Transform root)
+    {
+        viewmodelLight = new MaterialPropertyBlock();
+        viewmodelRenderers = root.GetComponentsInChildren<Renderer>(true);
+        UpdateViewmodelLighting(true);
+    }
+
+    private void UpdateViewmodelLighting(bool firstPerson)
+    {
+        if (viewmodelLight == null) return;
+        if (firstPerson)
+        {
+            var probe = new SphericalHarmonicsL2();
+            probe.AddAmbientLight(new Color(.35f, .35f, .35f));
+            probe.AddDirectionalLight(cameraMount.TransformDirection(new Vector3(-.5f, .8f, -.4f).normalized),
+                Color.white, 1.2f);
+            viewmodelLight.CopySHCoefficientArraysFrom(new[] { probe });
+        }
+        foreach (Renderer renderer in viewmodelRenderers)
+        {
+            if (!renderer) continue;
+            renderer.lightProbeUsage = firstPerson ? LightProbeUsage.CustomProvided : LightProbeUsage.BlendProbes;
+            renderer.SetPropertyBlock(firstPerson ? viewmodelLight : null);
+        }
     }
 
     private void UpdateFirstPersonSleeves()
     {
-        if(!fpsHands || !fpsHands.gameObject.activeInHierarchy)return;
-        if(UsesR5ePresentation)
-        {
-            FitSleeve(fpsRightSleeve,rifle.transform.InverseTransformPoint(cameraMount.TransformPoint(new Vector3(.44f,-.54f,.24f))),
-                primaryGrip.localPosition+new Vector3(.024f,-.08f,-.03f),.175f);
-            FitSleeve(fpsLeftSleeve,rifle.transform.InverseTransformPoint(cameraMount.TransformPoint(new Vector3(-.12f,-.54f,.26f))),
-                supportGrip.localPosition+new Vector3(-.018f,-.07f,-.04f),.175f);
-        }
-        else
-        {
-            FitSleeve(fpsRightSleeve,rifle.transform.InverseTransformPoint(cameraMount.TransformPoint(new Vector3(.34f,-.52f,.15f))),primaryGrip.localPosition);
-            FitSleeve(fpsLeftSleeve,rifle.transform.InverseTransformPoint(cameraMount.TransformPoint(new Vector3(-.27f,-.52f,.15f))),supportGrip.localPosition);
-        }
+        if (!fpsHands || !fpsHands.gameObject.activeInHierarchy) return;
+        fpsRight.Pose(primaryGrip, true);
+        fpsLeft.Pose(supportGrip, true);
     }
-
-    private static void FitSleeve(Transform sleeve,Vector3 start,Vector3 end,float width=.12f)
-    {
-        Vector3 delta=end-start;
-        sleeve.localPosition=(start+end)*.5f;
-        sleeve.localRotation=delta.sqrMagnitude>.0001f?Quaternion.FromToRotation(Vector3.up,delta):Quaternion.identity;
-        sleeve.localScale=new Vector3(width,Mathf.Max(.04f,delta.magnitude*.5f),width);
-    }
-
     internal static AudioClip CreateDischargeClip()
     {
         // Original synthesised arcade pulse: no external sample dependency.
