@@ -48,7 +48,7 @@ namespace SDGAdventure.SharedAudio
         const string LegacyMaster = "SDG_FE_MasterVolume";
         static AudioVolumes? current;
         public static event Action<AudioVolumes> Changed;
-        public static AudioVolumes Defaults => new AudioVolumes(1f, .8f, 1f, 1f);
+        public static AudioVolumes Defaults => new AudioVolumes(1f, .65f, .8f, 1f);
         public static AudioVolumes Current => current ?? Load();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]

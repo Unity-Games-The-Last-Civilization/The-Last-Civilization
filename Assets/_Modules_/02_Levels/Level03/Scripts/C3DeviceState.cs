@@ -86,9 +86,18 @@ namespace C3TreasurePuzzle
         // Each bit is a first success in one of the three factory simulations.
         public int SimulationMask { get; private set; }
         public bool HiddenQuestUnlocked => SimulationMask == 7;
-        public void RecordSimulation(int index)
+        public void RecordSimulation(int index) => RecordSimulation(index, false);
+
+        internal void RecordSimulation(int index, bool useCircuitAudio)
         {
-            if (CanLeave && index >= 0 && index < 3) SimulationMask |= 1 << index;
+            if (CanLeave && index >= 0 && index < 3)
+            {
+                bool wasUnlocked = HiddenQuestUnlocked;
+                SimulationMask |= 1 << index;
+                bool unlocked = !wasUnlocked && HiddenQuestUnlocked;
+                if (useCircuitAudio) C3LevelAudio.PlayCircuitCompletion(unlocked);
+                else C3LevelAudio.Play(unlocked ? "MissionComplete" : "Confirm", true);
+            }
         }
 
         public long LastPipeMilliseconds { get; private set; }
@@ -120,6 +129,7 @@ namespace C3TreasurePuzzle
             {
                 FactoryState = C3FactoryState.Completed;
                 CompletionSeconds = Mathf.Max(0f, Time.unscaledTime - startedAt);
+                C3LevelAudio.Play("Confirm", true);
             }
             // A completed save can be restored after the adapter has subscribed.
             if (!completionPublished)

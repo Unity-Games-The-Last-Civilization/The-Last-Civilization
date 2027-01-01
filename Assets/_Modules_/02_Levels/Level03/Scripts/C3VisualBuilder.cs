@@ -129,8 +129,67 @@ namespace C3TreasurePuzzle
             Part(r,"PullTab",new Vector3(0,.286f,0),new Vector3(.025f,.005f,.043f),"dark");
             Wear(r,new Vector3(0,.14f,-.078f),.12f);
         }
+        internal static Transform FindRifleMarker(Transform root, string name)
+        {
+            if (!root) return null;
+            foreach (Transform item in root.GetComponentsInChildren<Transform>(true))
+                if (item.name == name) return item;
+            return null;
+        }
+
+        internal static Transform TryImportedRifle(Transform parent, float scale, ShadowCastingMode shadows)
+        {
+            // This builder is also used by persistent objects; never change other chapters.
+            if (!parent || !C3LevelAudio.HandlesWeaponAudio(parent.gameObject.scene)) return null;
+            GameObject prefab = Resources.Load<GameObject>("Level03WeaponR1/M4A1_Visual");
+            if (!prefab) return null;
+            Transform wrapper = new GameObject("ReclaimedQuantumRifle_Visual").transform;
+            wrapper.SetParent(parent, false);
+            wrapper.localScale = Vector3.one * scale;
+            GameObject model = UnityEngine.Object.Instantiate(prefab, wrapper, false);
+            Transform pivot = FindRifleMarker(model.transform, "R3_Pivot");
+            Transform forward = FindRifleMarker(model.transform, "R3_Forward");
+            Transform up = FindRifleMarker(model.transform, "R3_Up");
+            if (!pivot || !forward || !up ||
+                !FindRifleMarker(model.transform, "R3_PrimaryGrip") ||
+                !FindRifleMarker(model.transform, "R3_SupportGrip") ||
+                !FindRifleMarker(model.transform, "R3_Muzzle"))
+            {
+                Debug.LogWarning("Level03 R3 missing rifle markers; using legacy visual.");
+                wrapper.name="InvalidR3Rifle"; wrapper.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(wrapper.gameObject);
+                return null;
+            }
+            // Normalize the imported coordinate basis, rather than discarding
+            // Unity's authored root rotation or file-unit scaling.
+            Vector3 p = wrapper.InverseTransformPoint(pivot.position);
+            Vector3 f = wrapper.InverseTransformPoint(forward.position) - p;
+            Vector3 u = wrapper.InverseTransformPoint(up.position) - p;
+            float unit = f.magnitude;
+            if (unit < .0001f || u.sqrMagnitude < .00000001f ||
+                Mathf.Abs(Vector3.Dot(f.normalized,u.normalized)) > .05f)
+            {
+                Debug.LogWarning("Level03 R3 invalid rifle basis; using legacy visual.");
+                wrapper.name="InvalidR3Rifle"; wrapper.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(wrapper.gameObject);
+                return null;
+            }
+            model.transform.localScale /= unit;
+            p = wrapper.InverseTransformPoint(pivot.position);
+            f = wrapper.InverseTransformPoint(forward.position) - p;
+            u = wrapper.InverseTransformPoint(up.position) - p;
+            Quaternion align = Quaternion.Inverse(Quaternion.LookRotation(f,u));
+            model.transform.localPosition = align * (model.transform.localPosition - p);
+            model.transform.localRotation = align * model.transform.localRotation;
+            wrapper.gameObject.AddComponent<C3RifleMaterialLifetime>().RestoreGltfEmission(model);
+            foreach (Renderer renderer in model.GetComponentsInChildren<Renderer>(true))
+                renderer.shadowCastingMode = shadows;
+            return wrapper;
+        }
+
         public void QuantumRifle(Transform parent, float scale, ShadowCastingMode shadows = ShadowCastingMode.On)
         {
+            if (TryImportedRifle(parent, scale, shadows)) return;
             Transform r=Group(parent,"ReclaimedQuantumRifle_Visual",Vector3.zero);r.localScale=Vector3.one*scale;
             Part(r,"ReclaimedMetalReceiver",new Vector3(0,0,.08f),new Vector3(.23f,.20f,.63f),"green");
             Part(r,"Stock",new Vector3(0,-.025f,-.40f),new Vector3(.19f,.16f,.34f),"rust");

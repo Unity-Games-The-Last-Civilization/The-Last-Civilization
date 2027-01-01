@@ -158,8 +158,6 @@ namespace SDGAdventure.Level03StoryV2
         private bool wasGameplayContext;
         private CursorLockMode formerLock;
         private bool formerVisible;
-        private AudioSource audio;
-        private AudioClip blip;
 
         public bool ExitUnlocked => device && device.CanLeave;
         private GameObject terminalMenu;
@@ -196,15 +194,13 @@ namespace SDGAdventure.Level03StoryV2
             BuildUI();
             BuildAtmosphere();
             device.Running += FactoryRunning;
-            audio = gameObject.AddComponent<AudioSource>();
-            audio.playOnAwake=false; audio.spatialBlend=0f; audio.volume=.15f;
-            blip = Tone();
             if (device.FactoryState == C3FactoryState.Running) FactoryRunning();
             Debug.Log("[SDG Story V2.6.2 R4.2] BOOT OK: reference-style HUD skin + truly dynamic pointer/goal + 3-stage challenge + shared R4 live tube.");
         }
 
         private void OnDisable()
         {
+            C3LevelAudio.SetCircuitCurrent(false);
             if (terminal && terminal.EventCamera) terminal.EndView();
         }
 
@@ -256,7 +252,7 @@ namespace SDGAdventure.Level03StoryV2
                 (Keyboard.current != null ? Keyboard.current.escapeKey.wasPressedThisFrame : Input.GetKeyDown(KeyCode.Escape)))
             {
                 if (screen==Screen.Terminal) ClosePanel();
-                else ShowScreen(Screen.Terminal);
+                else ReturnToTerminal();
                 return;
             }
             if (screen == Screen.Calibration) TickCalibration();
@@ -361,10 +357,18 @@ namespace SDGAdventure.Level03StoryV2
             PlayerCursor.LockState=CursorLockMode.None; Cursor.visible=true;
             panel.SetActive(true);
             ShowScreen(mode);
+            C3LevelAudio.Play("UIClick", true);
+        }
+
+        private void ReturnToTerminal()
+        {
+            C3LevelAudio.Play("UIClick", true);
+            ShowScreen(Screen.Terminal);
         }
 
         private void ShowScreen(Screen mode)
         {
+            C3LevelAudio.SetCircuitCurrent(false);
             tracing=false;
             screen=mode;
             panel.GetComponent<Image>().color=mode==Screen.Terminal ? new Color(Navy.r,Navy.g,Navy.b,1f) : Navy;
@@ -384,15 +388,20 @@ namespace SDGAdventure.Level03StoryV2
             if(!C3CompletionScreen.BlocksGameplayInputThisFrame)
             {PlayerCursor.LockState=formerLock;Cursor.visible=formerVisible;}
         }
-        private void ClosePanel()
+        private void ClosePanel() => ClosePanelCore(true);
+
+        private void ClosePanelCore(bool playClick)
         {
             if(screen==Screen.Hidden) return;
+            C3LevelAudio.SetCircuitCurrent(false);
+            if (playClick) C3LevelAudio.Play("UIClick", true);
             if (terminal && terminal.EventCamera) { terminal.LeaveView(); return; }
             FinishClosePanel();
         }
 
         private void FinishClosePanel()
         {
+            C3LevelAudio.SetCircuitCurrent(false);
             if (sortingEnergy) sortingEnergy.SetScreenCamera(null);
             closedFrame=Time.frameCount;
             tracing=false;
@@ -506,13 +515,13 @@ namespace SDGAdventure.Level03StoryV2
                 bool hit=Mathf.Abs(x-targetZone.anchoredPosition.x)<=targetZone.sizeDelta.x*.5f;
                 if(hit)
                 {
-                    if(audio&&blip)audio.PlayOneShot(blip);
                     calibrationRound++;
                     if(calibrationRound>=CalibrationRoundCount)
                     {
                         CompleteSimulation(Screen.Calibration);
                         return;
                     }
+                    C3LevelAudio.Play("Confirm", true);
                     calibrationFeedback.text="校準成功！下一回合目標更窄、更難。";
                     calibrationFeedback.color=new Color(.30f,1f,.54f);
                     calibrationAdvanceAfterPause=true;
@@ -520,6 +529,7 @@ namespace SDGAdventure.Level03StoryV2
                 }
                 else
                 {
+                    C3LevelAudio.Play("Error", true);
                     calibrationMisses++;
                     if(calibrationMisses>=CalibrationMaxMisses)
                     {
@@ -616,9 +626,11 @@ namespace SDGAdventure.Level03StoryV2
                 // Start must be within the same tolerance used during tracing.
                 if(Vector2.Distance(pos,smoothTrace[0])<=PathTolerance && pressed)
                 {
+                    C3LevelAudio.Play("UIClick", true);
                     traceStarted=Time.realtimeSinceStartupAsDouble;
                     traceTimer.text="目前耗時 00:00.000";
                     tracing=true;traceStepIndex=0;lastTraceCursor=pos;
+                    C3LevelAudio.SetCircuitCurrent(true);
                     if(energyStream)energyStream.SetPlayerState(true,0f);
                     marker.anchoredPosition=pos;
                     if(traceProgressText)traceProgressText.text="導通進度　0%";
@@ -628,6 +640,7 @@ namespace SDGAdventure.Level03StoryV2
             if(!held)
             {
                 // Releasing the mouse is not a wall collision: cancel without false sparks.
+                C3LevelAudio.SetCircuitCurrent(false);
                 tracing=false;traceStepIndex=0;
                 if(energyStream)energyStream.SetPlayerState(false,0f);
                 marker.anchoredPosition=smoothTrace[0];
@@ -665,12 +678,14 @@ namespace SDGAdventure.Level03StoryV2
             }
             traceStepIndex=localIndex;
             lastTraceCursor=pos;
+            C3LevelAudio.SetCircuitCurrent(true);
             float ratio=traceArcLengths[traceStepIndex]/traceArcLengths[traceArcLengths.Length-1];
             if(energyStream)energyStream.SetPlayerState(true,ratio);
             if(traceGraphic)traceGraphic.Progress=ratio;
             if(traceProgressText)traceProgressText.text="導通進度　"+Mathf.RoundToInt(ratio*100f)+"%";
             if(traceStepIndex>=smoothTrace.Length-8 && Vector2.Distance(pos,smoothTrace[smoothTrace.Length-1])<22f)
             {
+                C3LevelAudio.SetCircuitCurrent(false);
                 tracing=false;
                 device.RecordPipeTime(Math.Max(1L,TraceMilliseconds));
                 CompleteSimulation(Screen.Trace);
@@ -678,13 +693,14 @@ namespace SDGAdventure.Level03StoryV2
         }
         private void FailTrace(string message,Vector2 at)
         {
+            C3LevelAudio.SetCircuitCurrent(false);
             tracing=false;traceStepIndex=0;
             if(energyStream)energyStream.SetPlayerState(false,0f);
             earliestNextTrace=Time.unscaledTime+.7f;
-            if(audio&&blip)audio.PlayOneShot(blip);
             if(traceGraphic)traceGraphic.Progress=0f;
             if(traceProgressText)traceProgressText.text="短路："+message+"　請從左側重新開始。";
             if(shortCircuitFx)shortCircuitFx.Emit(at);
+            C3LevelAudio.Play("Wall_Spark", true);
             marker.anchoredPosition=smoothTrace[0];
         }
         private static float DistanceToSegment(Vector2 p,Vector2 a,Vector2 b)
@@ -715,7 +731,7 @@ namespace SDGAdventure.Level03StoryV2
             if (screen != game || !ExitUnlocked) return;
             int index=(int)game-(int)Screen.Calibration;
             bool wasUnlocked=device.HiddenQuestUnlocked;
-            device.RecordSimulation(index);
+            device.RecordSimulation(index, game == Screen.Trace);
             gridComplete=device.HiddenQuestUnlocked; // Original V5 save receipt.
             if (gridComplete && !wasUnlocked)
             {
@@ -741,7 +757,11 @@ namespace SDGAdventure.Level03StoryV2
                     int index=i;
                     float y=105f-i*110f;
                     var row=MakeButton("Simulation "+(i+1),root,new Vector2(710,i==1?126:76),
-                        new Vector2(0,y),"",()=> { if (screen==Screen.Terminal && terminal.Ready) ShowScreen((Screen)((int)Screen.Calibration+index)); });
+                        new Vector2(0,y),"",()=> {
+                            if (screen!=Screen.Terminal || !terminal.Ready) return;
+                            C3LevelAudio.Play("UIClick", true);
+                            ShowScreen((Screen)((int)Screen.Calibration+index));
+                        });
                     var title=row.GetComponentInChildren<Text>();
                     title.text=SimulationNames[i];
                     title.alignment=TextAnchor.MiddleLeft;
@@ -781,14 +801,26 @@ namespace SDGAdventure.Level03StoryV2
             // Called from the ORIGINAL EcoAdventureRuntime.CraftWeapon() after its
             // normal power/material checks and before any material is consumed.
             if (!device || !device.HiddenQuestUnlocked || !device.CanLeave)
-            { Toast("工作台尚未解鎖。",4f,true); return true; }
+            {
+                C3LevelAudio.Play("Error", true);
+                Toast("工作台尚未解鎖。",4f,true);
+                return true;
+            }
             if (assemblyAuthorized) return false;
             var line=device.GetComponent<C3RecyclingLine>();
             if (!line || !line.FirstProductionCollected)
-            { Toast("請先在控制台啟動回收產線，等待三批成品到位。",5f,true); return true; }
+            {
+                C3LevelAudio.Play("Error", true);
+                Toast("請先在控制台啟動回收產線，等待三批成品到位。",5f,true);
+                return true;
+            }
             if (screen==Screen.Assembly) return true;
             if(screen!=Screen.Hidden || !CanOpenPanel())
-            {Toast("請先關閉其他視窗再使用工作台。",3f, true);return true;}
+            {
+                C3LevelAudio.Play("Error", true);
+                Toast("請先關閉其他視窗再使用工作台。",3f, true);
+                return true;
+            }
             assemblyStage=0;
             assemblyOpen=true;
             if(assemblyPreview)assemblyPreview.ResetParts();
@@ -830,7 +862,7 @@ namespace SDGAdventure.Level03StoryV2
         {
             if(screen!=Screen.Assembly || partId!=assemblyStage)return;
             assemblyStage++;
-            if(audio && blip)audio.PlayOneShot(blip);
+            C3LevelAudio.Play("Confirm", true);
             feedback.text="3D 零件已裝入實體槍座！";
             ShowAssembly();
         }
@@ -838,7 +870,7 @@ namespace SDGAdventure.Level03StoryV2
         {
             if (screen!=Screen.Assembly || assemblyStage!=3 || !device.HiddenQuestUnlocked) return;
             assemblyAuthorized=true;
-            ClosePanel();
+            ClosePanelCore(false);
             EcoAdventureRuntime runtime=EcoAdventureRuntime.Instance;
             bool ok=runtime!=null && runtime.CraftWeapon();
             assemblyAuthorized=false;
@@ -1055,11 +1087,13 @@ namespace SDGAdventure.Level03StoryV2
             for(int i=0;i<TargetCount;i++)if(targetScripts[i]==target){idx=i;break;}
             if(idx<0 || targetCompleted[idx])return;
             targetCompleted[idx]=true;completedTargets++;
+            C3LevelAudio.Play("TargetHit");
             if(targetObjects[idx]){Destroy(targetObjects[idx]);targetObjects[idx]=null;}
             if(targetStatus)targetStatus.text="真實雷射槍命中懸浮靶："+completedTargets+" / 3";
             if(completedTargets>=TargetCount)
             {
                 quest=Quest.Exit;rangePlaced=false;
+                C3LevelAudio.Play("MissionComplete", true);
                 if(targetStatus)targetStatus.transform.parent.gameObject.SetActive(false);
                 Toast("三座空中靶全數通過（3/3）！請查看出口任務。",8f);
             }
@@ -1304,13 +1338,14 @@ namespace SDGAdventure.Level03StoryV2
                 new Vector2(.5f,.5f),new Vector2(.5f,.5f),new Vector2(72,69),
                 new Vector2(644,331),new Color(1f,1f,1f,0f));
             closeSurface.raycastTarget=true;
-            closeSurface.gameObject.AddComponent<Button>().onClick.AddListener(()=>ShowScreen(Screen.Terminal));
+            closeSurface.gameObject.AddComponent<Button>().onClick.AddListener(ReturnToTerminal);
             Image helpSurface=CreateImage("R4.2 functional help hit target",root,
                 new Vector2(.5f,.5f),new Vector2(.5f,.5f),new Vector2(70,66),
                 new Vector2(574,331),new Color(1f,1f,1f,0f));
             helpSurface.raycastTarget=true;
             helpSurface.gameObject.AddComponent<Button>().onClick.AddListener(()=>
             {
+                C3LevelAudio.Play("UIClick", true);
                 calibrationFeedback.text="移動桿子的中心線進入綠色小格時按左鍵，3 回合成功才過關。";
                 calibrationFeedback.color=new Color(.6f,1f,1f);
             });
@@ -1427,12 +1462,6 @@ namespace SDGAdventure.Level03StoryV2
         {
             Image im=CreateImage(name,parent,new Vector2(.5f,.5f),new Vector2(.5f,.5f),new Vector2(size,size),p,c);
             im.raycastTarget=false;return im;
-        }
-        private static AudioClip Tone()
-        {
-            const int n=2800;float[] data=new float[n];
-            for(int i=0;i<n;i++)data[i]=Mathf.Sin(2f*Mathf.PI*660f*i/44100f)*.12f*(1f-i/(float)n);
-            AudioClip clip=AudioClip.Create("StoryV2_Alert",n,1,44100,false);clip.SetData(data,0);return clip;
         }
     }
 }

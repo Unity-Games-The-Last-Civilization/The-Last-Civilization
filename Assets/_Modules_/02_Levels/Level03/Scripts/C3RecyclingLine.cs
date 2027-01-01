@@ -355,6 +355,7 @@ namespace C3TreasurePuzzle
         {
             if (device) device.Completed-=CancelPresentation;
             CancelPresentation();
+            C3LevelAudio.ClearRecyclingAudio();
         }
         private bool CanAccept(string id,EcoRecycleCargo.Kind kind)
         {
@@ -422,7 +423,25 @@ namespace C3TreasurePuzzle
             if ((int)next!=(int)record.State+1) throw new InvalidOperationException("Invalid material transition "+record.State+" -> "+next);
             record.State=next; record.History.Add(next);
         }
-        private void Update() => AdvanceSimulation(Time.deltaTime);
+        private void Update()
+        {
+            AdvanceSimulation(Time.deltaTime);
+            RecyclingSession session = presentation ?? official;
+            bool producing = IsOperational && session.Records.Any(record => record.State != C3MaterialState.Collected);
+            var belt = geometry.MainBelt;
+            bool beltsRunning = producing || (device && device.FactoryState == C3FactoryState.Running);
+            C3LevelAudio.SetRecyclingConveyor(beltsRunning, belt.Start.position, belt.End.position);
+            for (int lane = 0; lane < session.Work.Length; lane++)
+            {
+                var lower = geometry.Machines[lane].Outfeed;
+                C3LevelAudio.SetRecyclingLowerConveyor(lane, beltsRunning, lower.Start.position,
+                    geometry.Machines[lane].CollectionBed.End.position);
+                MachineWork machine = session.Work[lane];
+                C3LevelAudio.UpdateRecyclingPress(lane, geometry.Machines[lane].Tray.position,
+                    producing && machine.Processing && machine.Elapsed < ProcessingSeconds,
+                    machine.Elapsed, ProcessingSeconds);
+            }
+        }
         public void AdvanceSimulation(float dt)
         {
             if (!gameObject.activeInHierarchy || !IsOperational || Time.timeScale<=0f || dt<=0f || float.IsNaN(dt) || float.IsInfinity(dt)) return;
@@ -473,8 +492,18 @@ namespace C3TreasurePuzzle
             }
             foreach (MaterialRecord record in alreadyDiverting)
             {
+                float before = record.Distance;
                 MoveRaw(record,Mathf.Min(record.Path.Length,record.Distance+TransportSpeed*dt),TransportSpeed*dt);
-                if (record.Distance>=record.Path.Length-.0001f) Transition(record,C3MaterialState.MachineInput);
+                // The hopper ends at the classification-box intake, before the
+                // later internal ramp and press bed. A distance crossing is a
+                // one-shot event and naturally respects restored checkpoints.
+                int lane = record.TargetMachine;
+                var model = geometry.Machines[lane];
+                float binContact = model.Chute.Length + model.HopperDrop.Length;
+                if (before < binContact && record.Distance >= binContact)
+                    C3LevelAudio.PlayRecyclingImpact(lane, model.Intake.position, "02_Bin_Drop");
+                if (record.Distance>=record.Path.Length-.0001f)
+                    Transition(record,C3MaterialState.MachineInput);
             }
             for (int lane=0;lane<work.Length;lane++)
             {
@@ -609,8 +638,16 @@ namespace C3TreasurePuzzle
             {
                 if (batch.Collected) continue;
                 int segment;
+                float previousDistance = batch.Distance;
                 batch.Distance=batch.Path.Move(batch.Product,batch.Distance,
                     Mathf.Min(batch.Path.Length,batch.Distance+2f*dt),2f*dt,0f,ProductSize,out segment);
+                int lane = MachineIndex(batch.MaterialType);
+                var model = geometry.Machines[lane];
+                // Discharge bed precedes the actual sloping exit. Play the
+                // mechanical eject cue when the bale enters that descent.
+                float dischargeEdge = model.DischargeBed.Length;
+                if (previousDistance < dischargeEdge && batch.Distance >= dischargeEdge)
+                    C3LevelAudio.PlayRecyclingImpact(lane, model.DischargeBed.End.position, "04_Bale_Eject");
                 batch.CurrentRouteSegment=segment;
                 MaterialRecord[] source=session.Records.Where(r=>r.BatchId==batch.BatchId).ToArray();
                 foreach (MaterialRecord record in source) record.CurrentRouteSegment=segment;
@@ -618,16 +655,21 @@ namespace C3TreasurePuzzle
                 {
                     batch.OutputReached=true;
                     foreach (MaterialRecord record in source) Transition(record,C3MaterialState.Outfeeding);
+                    C3LevelAudio.PlayRecyclingImpact(lane, model.Output.position, "05_Bale_Lower_Land");
                 }
                 if (batch.Distance<batch.Path.Length-.0001f) continue;
                 batch.Collected=true;
                 foreach (MaterialRecord record in source) Transition(record,C3MaterialState.Collected);
+                // The last path leg has already placed the bale in its actual
+                // collection slot (including outer-slot offsets).
+                C3LevelAudio.PlayRecyclingImpact(lane, batch.Product.position, "06_Bale_Collection_Impact");
                 BoxCollider collider=batch.Product.gameObject.AddComponent<BoxCollider>(); collider.size=ProductSize;
             }
         }
         internal bool TryStartPresentation(C3PuzzleConsole console)
         {
             if (!CanStartPresentation || !console || !console.AuthorizesPresentation(this,device)) return false;
+            C3LevelAudio.ClearRecyclingAudio();
             string id="PRESENTATION-"+Guid.NewGuid().ToString("N");
             Transform root=new GameObject("P22_PRESENTATION_"+id).transform; root.SetParent(geometry.BuildRoot,false);
             presentation=new RecyclingSession(id,true,root);
@@ -662,6 +704,7 @@ namespace C3TreasurePuzzle
             RecyclingSession session=presentation;
             if (session==null) return;
             presentation=null;
+            C3LevelAudio.ClearRecyclingAudio(state == PresentationState.Completed);
             try
             {
                 LastPresentation=new PresentationResult {

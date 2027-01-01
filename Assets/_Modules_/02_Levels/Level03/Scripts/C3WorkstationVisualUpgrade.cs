@@ -10,6 +10,7 @@ namespace C3TreasurePuzzle
         private C3VisualBuilder art;
         private C3VisualBuilder runtimeSightArt;
         private bool runtimeSightUpgraded;
+        private Transform runtimeReplacementRifle, replacedBakedRifle;
         [SerializeField] private List<GameObject> roots = new List<GameObject>();
         private readonly Dictionary<Renderer,bool> hidden = new Dictionary<Renderer,bool>();
         [SerializeField] private List<Material> ownedSignMaterials = new List<Material>();
@@ -88,6 +89,16 @@ namespace C3TreasurePuzzle
             if (!bench) return;
             Transform display=bench.transform.Find("V11_StationArt_Hidden_WeaponAssemblyBench_F/ClampedWeaponDisplay/ReclaimedQuantumRifle_Visual");
             if (!display) return;
+            runtimeReplacementRifle = C3VisualBuilder.TryImportedRifle(display.parent, display.localScale.x, UnityEngine.Rendering.ShadowCastingMode.On);
+            if (runtimeReplacementRifle)
+            {
+                runtimeReplacementRifle.localPosition = display.localPosition;
+                runtimeReplacementRifle.localRotation = display.localRotation;
+                replacedBakedRifle = display;
+                display.gameObject.SetActive(false);
+                runtimeSightUpgraded = true;
+                return;
+            }
             Transform legacy=display.Find("Sight");
             if (!legacy) { runtimeSightUpgraded=true; return; }
             // Replace only the obsolete display optic in memory. The saved V13 scene,
@@ -352,6 +363,8 @@ namespace C3TreasurePuzzle
             runtimePalette.Clear();
             if(art!=null)art.Dispose();
             if(runtimeSightArt!=null)runtimeSightArt.Dispose();
+            if (runtimeReplacementRifle) Destroy(runtimeReplacementRifle.gameObject);
+            if (replacedBakedRifle) replacedBakedRifle.gameObject.SetActive(true);
         }
     }
 }

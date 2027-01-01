@@ -102,6 +102,7 @@ namespace SDGAdventure.Shared
         public bool TransitionActive { get; private set; }
         public bool IsUnlocked => canLeave != null && canLeave();
         public bool PromptVisible => prompt && prompt.gameObject.activeInHierarchy;
+        public event Action InteractionRejected;
 
         private static RollingDoorExit departing;
         public static bool DepartureInProgress => (departing && departing.TransitionActive) || Saves.Arriving;
@@ -211,7 +212,7 @@ namespace SDGAdventure.Shared
 
         private void QueueInteraction()
         {
-            if (!TransitionActive && !finished && IsUnlocked && CanUseHud())
+            if (!TransitionActive && !finished && (InteractionRejected != null || IsUnlocked) && CanUseHud())
                 pressedFrame = Time.frameCount;
         }
 
@@ -223,17 +224,25 @@ namespace SDGAdventure.Shared
         {
             if (TransitionActive || finished) return;
             if (!input && player) ConnectInput();
-            bool visible = CanUseHud() && door && door.isActiveAndEnabled &&
-                door.OpenProgress == 0f && IsUnlocked && AimedAtDoor();
+            bool attempted = pressedFrame == Time.frameCount;
+            bool canInteract = CanUseHud() && door && door.isActiveAndEnabled && door.OpenProgress == 0f;
+            bool unlocked = canInteract && IsUnlocked;
+            bool aimed = canInteract && (unlocked || (attempted && InteractionRejected != null)) && AimedAtDoor();
+            bool visible = aimed && unlocked;
             if (backing.activeSelf != visible) backing.SetActive(visible);
-            if (!visible) return;
+            if (!visible)
+            {
+                if (aimed && attempted) InteractionRejected?.Invoke();
+                return;
+            }
 
             string key = input.Keybindings.BindingDisplay("Gameplay", "Interact", 0);
             prompt.text = description + "  [" + key + "] 互動";
-            if (pressedFrame != Time.frameCount) return;
+            if (!attempted) return;
             if (chapter > 0 && !Saves.CheckDeparture(this, out string why))
             {
                 Debug.LogWarning("Passage unavailable: " + why, this);
+                InteractionRejected?.Invoke();
                 return;
             }
             StartCoroutine(Depart());

@@ -50,6 +50,9 @@ namespace C3TreasurePuzzle
         private float proneJumpRemaining;
         private bool risingFromProne;
         private PlayerPerspectiveRig perspective;
+        // R5b: read-only ground query. It never changes scene colliders or movement.
+        private readonly RaycastHit[] audioGroundHits = new RaycastHit[16];
+        private C3PlayerAudioTiming.Surface audioSurface = C3PlayerAudioTiming.Surface.Hard;
 
         // One authoritative Q/E value for both the camera and the third-person visual.
         // This does not move the CharacterController or expose writable gameplay state.
@@ -265,18 +268,35 @@ namespace C3TreasurePuzzle
             Vector3 horizontal = travel * currentMoveSpeed;
 
             // Keep gravity active even when the cursor is unlocked.
-            if (characterController.isGrounded && verticalSpeed < 0f) verticalSpeed = -2f;
+            bool wasGrounded = characterController.isGrounded;
+            if (wasGrounded && verticalSpeed < 0f) verticalSpeed = -2f;
             bool bufferedJump = proneJumpRemaining > 0f && height >= standingHeight - .001f;
-            if ((jumpPressed || bufferedJump) && allowJump && !isCrouching && characterController.isGrounded)
+            bool jumped = (jumpPressed || bufferedJump) && allowJump && !isCrouching && wasGrounded;
+            if (jumped)
             {
                 proneJumpRemaining = 0f; // one request, at most one takeoff
                 verticalSpeed = Mathf.Sqrt(2f * gravity * jumpHeight);
             }
             verticalSpeed -= gravity * deltaTime;
 
+            Vector3 beforeMove = transform.position;
             CollisionFlags collision = characterController.Move((horizontal + Vector3.up * verticalSpeed) * deltaTime);
+            Vector3 displacement = transform.position - beforeMove;
+            float actualDeltaY=displacement.y;
+            displacement.y = 0f;
+            bool moved = horizontal.sqrMagnitude > 0f && displacement.sqrMagnitude > 0.00000001f;
+            // Use the actual Move collision result for audio as well as the controller flag.
+            // This does not change CharacterController, gravity, stance, or movement speed.
+            bool audioGrounded = characterController.isGrounded || (collision & CollisionFlags.Below) != 0;
+            if (audioGrounded) audioSurface = ReadFootstepSurface();
+            C3LevelAudio.UpdateFootsteps(audioGrounded,wasGrounded,
+                moved?displacement.magnitude:0f,actualDeltaY,jumped,isCrouching,sprintHeld&&moved,
+                isProne,verticalSpeed,deltaTime,audioSurface);
             if ((collision & CollisionFlags.Above) != 0 && verticalSpeed > 0f) verticalSpeed = 0f;
-            if ((collision & CollisionFlags.Below) != 0 && verticalSpeed < 0f) verticalSpeed = -2f;
+            if ((collision & CollisionFlags.Below) != 0 && verticalSpeed < 0f)
+            {
+                verticalSpeed = -2f;
+            }
         }
 
         private void ReadProneKey()
@@ -284,6 +304,34 @@ namespace C3TreasurePuzzle
             Keyboard keyboard = Keyboard.current;
             if (keyboard == null || !keyboard.zKey.wasPressedThisFrame) return;
             ToggleProne();
+        }
+
+        private C3PlayerAudioTiming.Surface ReadFootstepSurface()
+        {
+            Bounds bounds = characterController.bounds;
+            Vector3 origin = new Vector3(bounds.center.x, bounds.min.y + .30f, bounds.center.z);
+            int count = Physics.RaycastNonAlloc(origin, Vector3.down, audioGroundHits, .65f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            float nearest = float.PositiveInfinity;
+            var surface = C3PlayerAudioTiming.Surface.Hard;
+            for (int i = 0; i < count; i++)
+            {
+                var hit = audioGroundHits[i];
+                if (!hit.collider || hit.collider.transform.IsChildOf(transform) || hit.normal.y < .45f) continue;
+                Transform support = hit.collider.transform;
+                bool verified = false, legacy = false;
+                for (Transform parent = support.parent; parent; parent = parent.parent)
+                {
+                    if (parent.name == "C3_V3_VerifiedCirculation") verified = true;
+                    if (parent.name == "C_TwoFloor_Blockout") legacy = true;
+                }
+                var candidate = C3PlayerAudioTiming.ClassifySupport(support.name,
+                    support.parent ? support.parent.name : "", verified, legacy);
+                if (!C3PlayerAudioTiming.PreferSupport(hit.distance,candidate,nearest,surface)) continue;
+                surface = candidate;
+                nearest = hit.distance;
+            }
+            return surface;
         }
 
         private void OnPronePressed()

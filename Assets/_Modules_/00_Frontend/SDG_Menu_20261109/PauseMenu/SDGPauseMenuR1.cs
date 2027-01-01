@@ -373,6 +373,11 @@ namespace SDGAdventure.FrontEnd
             question.text = page == Page.Switch ? "是否儲存並進入？" :
                 page == Page.Quit ? "是否儲存並退出？" : "是否儲存並返回？";
             note.text = page == Page.Switch ? "目標　" + SlotName(switchTarget.Slot) : "";
+#if UNITY_EDITOR
+            if (SDGSaveProgressRuntimeV1.IsEditorPreview)
+                question.text = page == Page.Switch ? "不儲存試玩進度並切換？" :
+                    page == Page.Quit ? "不儲存試玩進度並退出？" : "不儲存試玩進度並返回？";
+#endif
             Navigate(options);
         }
 
