@@ -20,9 +20,10 @@ namespace SDGAdventure.SharedAudio
         Selectable[] selectables = new Selectable[128];
         int physicsStep;
         static SharedAudioGameIntegration instance;
+        static bool creditsMusic;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics() { levelMusic.Clear(); instance = null; }
+        static void ResetStatics() { levelMusic.Clear(); instance = null; creditsMusic = false; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Bootstrap()
@@ -65,8 +66,13 @@ namespace SDGAdventure.SharedAudio
             var manager = SharedAudioManager.Instance;
             if (!manager) return;
             if (scene.path == OfficialFrontEndSession.ScenePath)
-                manager.PlayMusic(MenuMusicClip(manager, SDGGameSettingsRuntimeV1.LoadMenuMusicSelection()));
-            else if (scene.path == ModuleCoordinator.SelectionScenePath)
+            {
+                // The persistent source already owns the credits track. Leave its playhead alone.
+                if (!creditsMusic) manager.PlayMusic(MenuMusicClip(manager, MenuSelection));
+                return;
+            }
+            creditsMusic = false;
+            if (scene.path == ModuleCoordinator.SelectionScenePath)
                 manager.PlayTheme();
             else
             {
@@ -74,6 +80,27 @@ namespace SDGAdventure.SharedAudio
                 manager.PlayMusic(clip);
             }
         }
+
+        internal static bool MenuSelection => creditsMusic || SDGGameSettingsRuntimeV1.LoadMenuMusicSelection();
+
+        internal static void StartCreditsMusic()
+        {
+            var manager = SharedAudioManager.Instance;
+            if (!manager) return;
+            var clip = manager.LoadCue(AlternateMenuCue);
+            if (!clip) return;
+            creditsMusic = true;
+            manager.PlayMusic(clip);
+        }
+
+        internal static void CancelCreditsMusic()
+        {
+            if (!creditsMusic) return;
+            creditsMusic = false;
+            if (SharedAudioManager.Instance) SharedAudioManager.Instance.PlayMusic(null);
+        }
+
+        internal static void ConfirmMenuSelection() => creditsMusic = false;
 
         internal static void PreviewMenuMusic(bool alternate)
         {

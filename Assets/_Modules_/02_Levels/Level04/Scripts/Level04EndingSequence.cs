@@ -88,6 +88,7 @@ namespace SDGAdventure.Level04
             if (leaving) yield break;
 
             // The player can still use the regular pause or return passage if loading is unavailable.
+            SharedAudioGameIntegration.CancelCreditsMusic();
             foreach (var source in sceneAudio)
                 if (source) source.mute = false;
             foreach (var canvas in canvases)
@@ -170,6 +171,8 @@ namespace SDGAdventure.Level04
             if (!videoEnded && !videoErrored)
                 Debug.LogWarning("Level04 ending video timed out. Continuing to credits.", this);
             StopVideo();
+            // Destroy is deferred. Silence the video host before starting the credits track.
+            host.SetActive(false);
             Destroy(host);
         }
 
@@ -273,6 +276,7 @@ namespace SDGAdventure.Level04
                 height += 52f;
             }
             roll.sizeDelta = new Vector2(0f, height);
+            SharedAudioGameIntegration.StartCreditsMusic();
             float position = -height;
             do
             {

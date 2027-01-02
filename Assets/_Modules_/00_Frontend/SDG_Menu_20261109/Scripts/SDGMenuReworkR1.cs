@@ -991,6 +991,7 @@ namespace SDGAdventure.FrontEnd
         private void LateUpdate()
         {
             if (!installed || frontEnd == null || frontEnd.mainMenuScreen == null) return;
+            if (frontEnd.OpeningActive) return;
             FitDialogsToScreen();
             if (circle != null && circle.activeSelf) circle.SetActive(false);
             // Original controller handles Escape before this component. Restore main menu
