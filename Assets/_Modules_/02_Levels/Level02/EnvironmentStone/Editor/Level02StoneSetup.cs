@@ -66,8 +66,8 @@ public static class Level02StoneSetup
     [MenuItem("SDG Adventure/Level02/套用石面地板與牆面")]
     private static void Stone() => Run("stone", scene =>
     {
-        var floor = StoneMaterial("StoneFloor", 5f, 0f, 0.55f, 0.9f);
-        var wall = StoneMaterial("StoneWall", 5f, 0.2f, 0.4f, 0.75f);
+        var floor = StoneMaterial("StoneFloor", 5f, 0f, 0.55f, 1.6f);
+        var wall = StoneMaterial("StoneWall", 5f, 0.2f, 0.4f, 1.3f);
         if (!floor || !wall) throw new Exception("stone textures not found; scene unchanged");
         var renderer = FactoryRenderer(scene);
         var materials = renderer.sharedMaterials;
@@ -182,7 +182,7 @@ public static class Level02StoneSetup
             var camera = holder.AddComponent<Camera>();
             camera.enabled = false; camera.fieldOfView = 60; camera.targetTexture = target; camera.nearClipPlane = .05f;
             var lamp = holder.AddComponent<Light>();
-            lamp.type = LightType.Spot; lamp.range = 15; lamp.spotAngle = 65; lamp.intensity = 0.8f; lamp.color = new Color(1f, .94f, .82f);
+            lamp.type = LightType.Spot; lamp.range = 15; lamp.spotAngle = 65; lamp.intensity = 0.65f; lamp.color = new Color(1f, .94f, .82f);
             foreach (var v in views)
             {
                 holder.transform.position = v.Item2; holder.transform.LookAt(v.Item3);

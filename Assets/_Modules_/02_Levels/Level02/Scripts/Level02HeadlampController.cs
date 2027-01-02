@@ -7,7 +7,7 @@ using UnityEngine;
 public sealed class Level02HeadlampController : MonoBehaviour
 {
     [Tooltip("頭燈強度；原本是 2，數字越小越暗。")]
-    [SerializeField, Range(0f, 4f)] private float lampIntensity = 0.8f;
+    [SerializeField, Range(0f, 4f)] private float lampIntensity = 0.65f;
 
     private Transform player;
     private Transform head;

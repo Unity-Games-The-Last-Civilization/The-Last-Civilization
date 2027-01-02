@@ -1,0 +1,6 @@
+Level02_BGM.wav
+曲名：Cosmic Navigation
+作者：Synth-thetic
+來源：https://opengameart.org/content/cosmic-navigation
+授權：CC0 / Public Domain（可自由使用，不需標示作者）
+修改：剪成 2 分 33.6 秒循環版，尾音疊回開頭，調整音量
