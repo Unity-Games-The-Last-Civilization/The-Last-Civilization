@@ -9,6 +9,7 @@ namespace SDGAdventure.Level04 {
   public const string Id="level04";
   public const string ScenePath="Assets/_Modules_/02_Levels/Level04/Imported/Scenes/SampleScene.unity";
   public string ModuleId=>Id;
+  private ReflectionProbe bossReflection;
   private ModuleCoordinator coordinator;private BossHealth boss;private RecycleHouse house;private Level04RecycleController recycle;
   private PlayerInputService input;private PlayerHudCanvas hud;private PlayerTaskJournal journal;private PlayerPauseMenu menu;private Level04PlayerHealth playerHealth;private Level04CombatHud combatHud;private bool completed,failed;private float previousTimeScale,startTime;private string lastStatus;
   [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterAssembliesLoaded)]
@@ -25,8 +26,27 @@ namespace SDGAdventure.Level04 {
    recycle=player.gameObject.AddComponent<Level04RecycleController>();
    try{recycle.Configure(boss,house,camera,anchor,items);}catch(Exception e){Debug.LogError("Level04 recycle setup failed: "+e.Message);return false;}
    combatHud=player.gameObject.AddComponent<Level04CombatHud>();combatHud.Initialize(playerHealth,boss,hud);playerHealth.Died+=Fail;
+   // Refresh skybox lighting once per load after the level is ready.
+   DynamicGI.UpdateEnvironment();
+   InitializeBossReflection();
    startTime=Time.time;boss.Died+=UpdateState;house.ProgressChanged+=OnProgress;recycle.Changed+=UpdateState;
    menu.SetLevelActions(Restart,ReturnToSelection,()=>!completed&&!failed);UpdateState();return true;
+  }
+  // The metallic shell needs a filtered sky reflection even when no scene probe covers it.
+  // Capture only the existing skybox once. The probe follows the boss without recapturing.
+  private void InitializeBossReflection(){
+   var probe = boss.gameObject.AddComponent<ReflectionProbe>();
+   probe.mode = UnityEngine.Rendering.ReflectionProbeMode.Realtime;
+   probe.refreshMode = UnityEngine.Rendering.ReflectionProbeRefreshMode.ViaScripting;
+   probe.timeSlicingMode = UnityEngine.Rendering.ReflectionProbeTimeSlicingMode.NoTimeSlicing;
+   probe.clearFlags = UnityEngine.Rendering.ReflectionProbeClearFlags.Skybox;
+   probe.cullingMask = 0;
+   probe.center = Vector3.up * 1.5f;
+   probe.size = new Vector3(3f, 5f, 3f);
+   probe.blendDistance = 0f;
+   probe.resolution = 128;
+   probe.RenderProbe();
+   bossReflection = probe;
   }
   private void OnProgress(){UpdateState();if(house&&house.CompletedQuestions==house.TotalQuestions)Complete();}
   private void Complete(){
@@ -48,7 +68,13 @@ namespace SDGAdventure.Level04 {
   private void Update(){if(!completed && !failed && recycle && recycle.RecycleMode)UpdateState();}
   private void Restart(){if(coordinator&&!coordinator.RestartCurrent(out string error))Debug.LogError(error);}
   private void ReturnToSelection(){if(coordinator&&!coordinator.ReturnToSelection(out string error))Debug.LogError(error);}
-  public void Shutdown(){if(playerHealth)playerHealth.Died-=Fail;if(combatHud)Destroy(combatHud);if(boss)boss.Died-=UpdateState;if(house)house.ProgressChanged-=OnProgress;if(recycle){recycle.Changed-=UpdateState;recycle.Shutdown();Destroy(recycle);}if(completed||failed)Time.timeScale=previousTimeScale;if(hud)hud.SetStatus("");coordinator=null;boss=null;house=null;recycle=null;}
+  public void Shutdown(){
+   if (bossReflection) {
+    bossReflection.enabled = false;
+    Destroy(bossReflection);
+    bossReflection = null;
+   }
+   if(playerHealth)playerHealth.Died-=Fail;if(combatHud)Destroy(combatHud);if(boss)boss.Died-=UpdateState;if(house)house.ProgressChanged-=OnProgress;if(recycle){recycle.Changed-=UpdateState;recycle.Shutdown();Destroy(recycle);}if(completed||failed)Time.timeScale=previousTimeScale;if(hud)hud.SetStatus("");coordinator=null;boss=null;house=null;recycle=null;}
   private void OnDestroy()=>Shutdown();
  }
 }
