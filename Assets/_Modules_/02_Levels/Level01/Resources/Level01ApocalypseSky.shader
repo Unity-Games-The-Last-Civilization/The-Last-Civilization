@@ -71,12 +71,13 @@ Shader "Level01/ApocalypseSky"
                 return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
             }
 
-            float fbm(float2 p)
+            float fbm3(float2 p)
             {
                 float v = 0.0;
-                float amp = 0.52;
+                float amp = 0.54;
                 float2x2 rot = float2x2(0.80, -0.60, 0.60, 0.80);
-                for (int k = 0; k < 4; k++)
+                UNITY_UNROLL
+                for (int k = 0; k < 3; k++)
                 {
                     v += amp * valueNoise(p);
                     p = mul(rot, p) * 2.04 + float2(11.3, 7.7);
@@ -122,9 +123,9 @@ Shader "Level01/ApocalypseSky"
                     float2 cloudUV = d.xz / (y + 0.22) * 1.45;
                     float2 wind = float2(_Time.y * _CloudSpeed, _Time.y * _CloudSpeed * 0.38);
 
-                    float c1 = fbm(cloudUV + wind);
-                    float c2 = fbm(cloudUV * 2.15 - wind * 1.4 + float2(4.2, 9.1));
-                    float cloudDensity = saturate((c1 * 0.72 + c2 * 0.28) - (1.0 - _CloudCoverage));
+                    float c1 = fbm3(cloudUV + wind);
+                    float c2 = valueNoise(cloudUV * 2.35 - wind * 1.4 + float2(4.2, 9.1));
+                    float cloudDensity = saturate((c1 * 0.74 + c2 * 0.26) - (1.0 - _CloudCoverage));
                     cloudDensity = smoothstep(0.02, 0.48, cloudDensity);
 
                     // Fade clouds gracefully near the smoggy horizon

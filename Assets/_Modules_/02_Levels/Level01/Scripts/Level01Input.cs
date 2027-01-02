@@ -1,16 +1,40 @@
+using System.Collections.Generic;
 using SDGAdventure.SharedPlayer;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 // Level-specific consumers share the same action bindings as weapons.
 public static class Level01Input
 {
+    private struct CachedBindingEntry
+    {
+        public InputAction Action;
+        public string LastEffectivePath;
+        public string DisplayLabel;
+    }
+
+    private static readonly Dictionary<string, CachedBindingEntry> bindingCache = new Dictionary<string, CachedBindingEntry>(6);
+    private static InputActionAsset cachedActionsAsset;
+
     private static scanball scanner;
     private static TreasureDetector detector;
     private static DoorInteraction powerDoor;
     private static NewDoor[] gates;
     public static void Configure(scanball scan, TreasureDetector treasure, DoorInteraction door, NewDoor[] levelGates)
-    { scanner = scan; detector = treasure; powerDoor = door; gates = levelGates; }
-    public static void Clear() { scanner = null; detector = null; powerDoor = null; gates = null; }
+    {
+        scanner = scan; detector = treasure; powerDoor = door; gates = levelGates;
+        InvalidateBindingCache();
+    }
+    public static void Clear()
+    {
+        scanner = null; detector = null; powerDoor = null; gates = null;
+        InvalidateBindingCache();
+    }
+    private static void InvalidateBindingCache()
+    {
+        bindingCache.Clear();
+        cachedActionsAsset = null;
+    }
     public static bool IsBusy
     {
         get
@@ -32,16 +56,46 @@ public static class Level01Input
     public static bool InteractPressed => GameplayAllowed && !IsBusy && Input.InteractWasPressed;
     public static string Binding(string action)
     {
-        if (Input == null) return "";
-        var binding = Input.Actions.FindAction("Gameplay/" + action);
-        if (binding != null && binding.bindings.Count > 0)
+        PlayerInputService input = Input;
+        if (input == null || input.Actions == null) return "";
+
+        if (input.Actions != cachedActionsAsset)
         {
-            string path = binding.bindings[0].effectivePath;
-            if (string.Equals(path, "<Mouse>/leftButton", System.StringComparison.OrdinalIgnoreCase)) return "滑鼠左鍵";
-            if (string.Equals(path, "<Mouse>/rightButton", System.StringComparison.OrdinalIgnoreCase)) return "滑鼠右鍵";
-            if (string.Equals(path, "<Mouse>/middleButton", System.StringComparison.OrdinalIgnoreCase)) return "滑鼠中鍵";
+            bindingCache.Clear();
+            cachedActionsAsset = input.Actions;
         }
-        return Input.Keybindings.BindingDisplay("Gameplay", action, 0);
+
+        if (!bindingCache.TryGetValue(action, out CachedBindingEntry entry))
+        {
+            entry.Action = input.Actions.FindAction("Gameplay/" + action);
+        }
+
+        string path = (entry.Action != null && entry.Action.bindings.Count > 0)
+            ? entry.Action.bindings[0].effectivePath
+            : null;
+
+        if (entry.DisplayLabel != null && string.Equals(path, entry.LastEffectivePath, System.StringComparison.Ordinal))
+        {
+            return entry.DisplayLabel;
+        }
+
+        string resolved;
+        if (!string.IsNullOrEmpty(path))
+        {
+            if (string.Equals(path, "<Mouse>/leftButton", System.StringComparison.OrdinalIgnoreCase)) resolved = "滑鼠左鍵";
+            else if (string.Equals(path, "<Mouse>/rightButton", System.StringComparison.OrdinalIgnoreCase)) resolved = "滑鼠右鍵";
+            else if (string.Equals(path, "<Mouse>/middleButton", System.StringComparison.OrdinalIgnoreCase)) resolved = "滑鼠中鍵";
+            else resolved = input.Keybindings.BindingDisplay("Gameplay", action, 0);
+        }
+        else
+        {
+            resolved = input.Keybindings.BindingDisplay("Gameplay", action, 0);
+        }
+
+        entry.LastEffectivePath = path;
+        entry.DisplayLabel = resolved;
+        bindingCache[action] = entry;
+        return resolved;
     }
 
     public static bool IsLookingAtGate()
