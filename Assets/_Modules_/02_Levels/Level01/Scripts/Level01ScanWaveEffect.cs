@@ -24,6 +24,8 @@ public sealed class Level01ScanWaveEffect : MonoBehaviour
     private Camera targetCamera;
     private Material waveMaterial;
     private readonly Vector3[] frustumCorners = new Vector3[4];
+    private DepthTextureMode prevDepthTextureMode;
+    private bool depthModeOverridden;
     private Vector3 scanCenter;
     private float scanRadius;
     private float scanMaxRadius = 34f;
@@ -78,10 +80,16 @@ public sealed class Level01ScanWaveEffect : MonoBehaviour
         if (shouldBeActive)
         {
             EnsureMaterial();
-            if (targetCamera != null)
+            if (targetCamera != null && !depthModeOverridden)
             {
-                targetCamera.depthTextureMode |= DepthTextureMode.Depth;
+                prevDepthTextureMode = targetCamera.depthTextureMode;
+                depthModeOverridden = true;
+                targetCamera.depthTextureMode = prevDepthTextureMode | DepthTextureMode.Depth;
             }
+        }
+        else
+        {
+            RestoreDepthTextureMode();
         }
 
         enabled = shouldBeActive && waveMaterial != null;
@@ -91,7 +99,18 @@ public sealed class Level01ScanWaveEffect : MonoBehaviour
     {
         scanAlpha = 0f;
         scanRadius = 0f;
+        RestoreDepthTextureMode();
         enabled = false;
+    }
+
+    private void RestoreDepthTextureMode()
+    {
+        if (!depthModeOverridden) return;
+        if (targetCamera != null)
+        {
+            targetCamera.depthTextureMode = prevDepthTextureMode;
+        }
+        depthModeOverridden = false;
     }
 
     private void OnRenderImage(RenderTexture source, RenderTexture destination)
@@ -131,6 +150,7 @@ public sealed class Level01ScanWaveEffect : MonoBehaviour
 
     private void OnDestroy()
     {
+        RestoreDepthTextureMode();
         if (waveMaterial != null)
         {
             Destroy(waveMaterial);

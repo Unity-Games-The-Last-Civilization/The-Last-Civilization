@@ -35,6 +35,13 @@ public sealed class Level01HudController : MonoBehaviour
     private Canvas hudCanvas;
     private CanvasGroup hudRootGroup;
     private Level01Minimap minimap;
+    private Level01TriangulationTutorial tutorial;
+
+    // Tutorial open prompt pill positioned directly below the 3 scan distance chips under the minimap
+    private RectTransform tutorialPromptRect;
+    private Image tutorialPromptBorder;
+    private float tutorialPromptBelowChipsY;
+    private float tutorialPromptCollapsedY;
 
     // Shared top-left player health/profile canvas hidden strictly while Level01 is active
     private Canvas hiddenSharedPlayerHudCanvas;
@@ -82,6 +89,25 @@ public sealed class Level01HudController : MonoBehaviour
     private Font uiFont;
     private int lastSyncedCollected = -1;
 
+    // Performance caches to avoid per-frame GameObject.Find, TMP GetPreferredValues, and Canvas batch rebuilds
+    private float nextSharedHudSearchTime;
+    private string lastTipsText;
+    private int lastTipsScreenWidth = -1;
+    private string lastScanBindText;
+    private string lastCooldownText;
+    private int lastScannerVisualState = -1;
+    private int lastCooldownTenths = -1;
+    private float lastRadialFillAmount = -1f;
+    private string lastActionMessage;
+    private Color lastActionAccent;
+    private float lastActionWidth = -1f;
+    private string lastCenterKeyText;
+    private string lastCenterActionText;
+    private float lastCenterWidth = -1f;
+    private float nextAmbientPulseTime;
+    private int lastProgressPulseState = -1;
+    private int lastPulsedSegmentIdx = -1;
+
     public static Level01HudController EnsureInstalled(TreasureDetector treasureDetector, scanball scanBall)
     {
         if (treasureDetector == null) return null;
@@ -118,6 +144,9 @@ public sealed class Level01HudController : MonoBehaviour
         BuildBottomRightScannerWidget();
         BuildCenterConsolePromptButton();
 
+        tutorial = gameObject.AddComponent<Level01TriangulationTutorial>();
+        tutorial.Initialize(detector, doorInteraction, sprites, uiFont);
+
         if (detector != null)
         {
             detector.ManagedByVisualHud = true;
@@ -142,6 +171,9 @@ public sealed class Level01HudController : MonoBehaviour
     {
         if (hiddenSharedPlayerHudCanvas == null)
         {
+            if (Time.unscaledTime < nextSharedHudSearchTime) return;
+            nextSharedHudSearchTime = Time.unscaledTime + 1.0f;
+
             GameObject sharedHudObj = GameObject.Find(SharedPlayerHudCanvasName);
             if (sharedHudObj != null)
             {
@@ -266,12 +298,17 @@ public sealed class Level01HudController : MonoBehaviour
         const float suiteWidth = 304f;
         const float progressCardHeight = 70f;
         const float chipsHeight = 46f;
+        const float tutorialPromptHeight = 38f;
+        const float tutorialPromptGap = 8f;
+
+        tutorialPromptCollapsedY = -(progressCardHeight + 10f);
+        tutorialPromptBelowChipsY = -(progressCardHeight + 10f + suiteWidth + 8f + chipsHeight + tutorialPromptGap);
 
         RectTransform suiteRoot = CreateRect("TopLeft_RadarSuite", hudCanvas.transform);
         suiteRoot.anchorMin = suiteRoot.anchorMax = new Vector2(0f, 1f);
         suiteRoot.pivot = new Vector2(0f, 1f);
         suiteRoot.anchoredPosition = new Vector2(22f, -20f);
-        suiteRoot.sizeDelta = new Vector2(suiteWidth, progressCardHeight + 10f + suiteWidth + 8f + chipsHeight);
+        suiteRoot.sizeDelta = new Vector2(suiteWidth, progressCardHeight + 10f + suiteWidth + 8f + chipsHeight + tutorialPromptGap + tutorialPromptHeight);
 
         // 1. Objective Progress Card (10 segmented energy cells + icon + sharp 2x supersampled counter)
         RectTransform progressCard = CreateRect("ObjectiveProgressCard", suiteRoot);
@@ -352,7 +389,8 @@ public sealed class Level01HudController : MonoBehaviour
         }
 
         // 2. Collapsible Minimap + 3-Scan Trilateration Chips Section (hides once battery is inserted!)
-        GameObject minimapSectionGo = new GameObject("MinimapSection", typeof(RectTransform), typeof(CanvasGroup));
+        // Nested Canvas isolates frequent player-arrow movement from rebuilding the rest of the HUD.
+        GameObject minimapSectionGo = new GameObject("MinimapSection", typeof(RectTransform), typeof(Canvas), typeof(CanvasGroup));
         minimapSectionGo.transform.SetParent(suiteRoot, false);
         RectTransform minimapSectionRect = minimapSectionGo.GetComponent<RectTransform>();
         minimapSectionRect.anchorMin = minimapSectionRect.anchorMax = new Vector2(0.5f, 1f);
@@ -449,13 +487,67 @@ public sealed class Level01HudController : MonoBehaviour
             valRect.anchoredPosition = new Vector2(-10f, 0f);
             chipValues[i] = val;
         }
+
+        // 4. Tutorial open hotkey prompt directly below the 3 scan distance chips
+        tutorialPromptRect = CreateRect("TutorialPromptPill", suiteRoot);
+        tutorialPromptRect.anchorMin = tutorialPromptRect.anchorMax = new Vector2(0.5f, 1f);
+        tutorialPromptRect.pivot = new Vector2(0.5f, 1f);
+        tutorialPromptRect.anchoredPosition = new Vector2(0f, tutorialPromptBelowChipsY);
+        tutorialPromptRect.sizeDelta = new Vector2(suiteWidth, tutorialPromptHeight);
+
+        Image tutBg = tutorialPromptRect.gameObject.AddComponent<Image>();
+        tutBg.sprite = sprites.RoundedPanel;
+        tutBg.type = Image.Type.Sliced;
+        tutBg.color = PanelBgColor;
+        tutBg.raycastTarget = false;
+
+        tutorialPromptBorder = CreateUiChild<Image>("Border", tutorialPromptRect);
+        StretchFull(tutorialPromptBorder.rectTransform);
+        tutorialPromptBorder.sprite = sprites.RoundedBorder;
+        tutorialPromptBorder.type = Image.Type.Sliced;
+        tutorialPromptBorder.color = new Color(AccentCyan.r, AccentCyan.g, AccentCyan.b, 0.48f);
+        tutorialPromptBorder.raycastTarget = false;
+
+        // Keycap badge ([ H ])
+        RectTransform tutKeyRect = CreateRect("Keycap", tutorialPromptRect);
+        tutKeyRect.anchorMin = tutKeyRect.anchorMax = new Vector2(0f, 0.5f);
+        tutKeyRect.pivot = new Vector2(0f, 0.5f);
+        tutKeyRect.anchoredPosition = new Vector2(10f, 0f);
+        tutKeyRect.sizeDelta = new Vector2(28f, 24f);
+
+        Image tutKeyBg = tutKeyRect.gameObject.AddComponent<Image>();
+        tutKeyBg.sprite = sprites.RoundedPanel;
+        tutKeyBg.type = Image.Type.Sliced;
+        tutKeyBg.color = AccentCyan;
+        tutKeyBg.raycastTarget = false;
+
+        Text tutKeyLabel = CreateCrispText("KeyLabel", tutKeyRect, Level01TriangulationTutorial.OpenHotkeyLabel, 15, FontStyle.Bold, TextAnchor.MiddleCenter,
+            new Color(0.03f, 0.08f, 0.13f, 1f), new Vector2(26f, 22f));
+        tutKeyLabel.rectTransform.anchorMin = tutKeyLabel.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+        tutKeyLabel.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+        tutKeyLabel.rectTransform.anchoredPosition = Vector2.zero;
+
+        Text tutTitleLabel = CreateCrispText("PromptTitle", tutorialPromptRect, "三點定位教學", 15, FontStyle.Bold, TextAnchor.MiddleLeft,
+            SoftTextColor, new Vector2(150f, 26f));
+        tutTitleLabel.rectTransform.anchorMin = tutTitleLabel.rectTransform.anchorMax = new Vector2(0f, 0.5f);
+        tutTitleLabel.rectTransform.pivot = new Vector2(0f, 0.5f);
+        tutTitleLabel.rectTransform.anchoredPosition = new Vector2(48f, 0f);
+
+        Text tutSubLabel = CreateCrispText("PromptHint", tutorialPromptRect, "隨時開啟", 13, FontStyle.Normal, TextAnchor.MiddleRight,
+            new Color(0.60f, 0.88f, 1.0f, 0.85f), new Vector2(96f, 24f));
+        tutSubLabel.rectTransform.anchorMin = tutSubLabel.rectTransform.anchorMax = new Vector2(1f, 0.5f);
+        tutSubLabel.rectTransform.pivot = new Vector2(1f, 0.5f);
+        tutSubLabel.rectTransform.anchoredPosition = new Vector2(-12f, 0f);
     }
 
     private void BuildBottomRightScannerWidget()
     {
         const float dialSize = 118f;
 
-        RectTransform anchor = CreateRect("BottomRight_ScannerWidget", hudCanvas.transform);
+        // Nested Canvas isolates radial cooldown & pulse updates from rebuilding static HUD elements.
+        GameObject anchorGo = new GameObject("BottomRight_ScannerWidget", typeof(RectTransform), typeof(Canvas));
+        anchorGo.transform.SetParent(hudCanvas.transform, false);
+        RectTransform anchor = (RectTransform)anchorGo.transform;
         anchor.anchorMin = anchor.anchorMax = new Vector2(1f, 0f);
         anchor.pivot = new Vector2(1f, 0f);
         anchor.anchoredPosition = new Vector2(-26f, 22f);
@@ -668,18 +760,49 @@ public sealed class Level01HudController : MonoBehaviour
             RefreshScanChips();
         }
         UpdateHudVisibility();
+        if (hudCanvas != null && !hudCanvas.enabled) return;
+
+        bool ambientPulseTick = Time.unscaledTime >= nextAmbientPulseTime;
+        if (ambientPulseTick)
+        {
+            nextAmbientPulseTime = Time.unscaledTime + 0.066f; // ~15Hz smooth glow ticks cut Canvas rebuilds 4x
+        }
+
         UpdateTipsBackdropSize();
-        UpdateScannerDial();
-        UpdateContextualActionPill();
+        UpdateScannerDial(ambientPulseTick);
+        UpdateContextualActionPill(ambientPulseTick);
         UpdateCenterConsolePrompt();
-        UpdateProgressPulse();
+        UpdateProgressPulse(ambientPulseTick);
+        UpdateTutorialPromptPosition(ambientPulseTick);
+    }
+
+    private void UpdateTutorialPromptPosition(bool ambientPulseTick)
+    {
+        if (tutorialPromptRect == null) return;
+
+        float targetY = (minimap != null && minimap.IsHiddenAfterBattery)
+            ? tutorialPromptCollapsedY
+            : tutorialPromptBelowChipsY;
+        Vector2 pos = tutorialPromptRect.anchoredPosition;
+        if (Mathf.Abs(pos.y - targetY) > 0.25f)
+        {
+            pos.y = Mathf.MoveTowards(pos.y, targetY, Time.unscaledDeltaTime * 1100f);
+            tutorialPromptRect.anchoredPosition = pos;
+        }
+
+        if (ambientPulseTick && tutorialPromptBorder != null)
+        {
+            float breathe = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.4f);
+            tutorialPromptBorder.color = new Color(AccentCyan.r, AccentCyan.g, AccentCyan.b, 0.36f + breathe * 0.22f);
+        }
     }
 
     private void UpdateHudVisibility()
     {
         if (hudCanvas == null) return;
         PlayerInputService input = PlayerInputService.Instance;
-        bool gameplayVisible = input == null || input.Context == PlayerInputContext.Gameplay;
+        bool tutorialOpen = tutorial != null && tutorial.IsOpen;
+        bool gameplayVisible = !tutorialOpen && (input == null || input.Context == PlayerInputContext.Gameplay);
         if (hudCanvas.enabled != gameplayVisible)
         {
             hudCanvas.enabled = gameplayVisible;
@@ -694,60 +817,122 @@ public sealed class Level01HudController : MonoBehaviour
     {
         if (tipsTmp == null || tipsBackdropRect == null) return;
         if (tipsTmp.enableAutoSizing) tipsTmp.enableAutoSizing = false;
-        Vector2 textSize = tipsTmp.GetPreferredValues(tipsTmp.text);
-        float maxAllowed = Mathf.Max(300f, Screen.width - 720f);
+
+        string currentText = tipsTmp.text ?? string.Empty;
+        int currentScreenWidth = Screen.width;
+        if (currentScreenWidth == lastTipsScreenWidth && string.Equals(currentText, lastTipsText, System.StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        lastTipsText = currentText;
+        lastTipsScreenWidth = currentScreenWidth;
+        Vector2 textSize = tipsTmp.GetPreferredValues(currentText);
+        float maxAllowed = Mathf.Max(300f, currentScreenWidth - 720f);
         float width = Mathf.Clamp(textSize.x + 56f, 280f, maxAllowed);
         tipsBackdropRect.sizeDelta = new Vector2(width, 44f);
     }
 
-    private void UpdateScannerDial()
+    private void UpdateScannerDial(bool ambientPulseTick)
     {
         if (scanner == null || radialFillRing == null) return;
 
         if (scannerKeyBadgeText != null)
         {
             string scanBind = Level01Input.Binding("ScanAim");
-            scannerKeyBadgeText.text = string.IsNullOrEmpty(scanBind) ? "右鍵掃描" : scanBind;
+            string desiredBind = string.IsNullOrEmpty(scanBind) ? "右鍵掃描" : scanBind;
+            if (!string.Equals(desiredBind, lastScanBindText, System.StringComparison.Ordinal))
+            {
+                lastScanBindText = desiredBind;
+                scannerKeyBadgeText.text = desiredBind;
+            }
         }
 
         if (scanner.IsRunning)
         {
+            bool stateChanged = lastScannerVisualState != 1;
+            lastScannerVisualState = 1;
+            if (!stateChanged && !ambientPulseTick) return;
+
             float pulse = 0.55f + 0.45f * Mathf.Sin(Time.unscaledTime * 10f);
-            radialFillRing.fillAmount = 1f;
+            if (Mathf.Abs(lastRadialFillAmount - 1f) > 0.001f)
+            {
+                lastRadialFillAmount = 1f;
+                radialFillRing.fillAmount = 1f;
+            }
             radialFillRing.color = Color.Lerp(AccentCyan, Color.white, pulse * 0.45f);
             if (radialOuterGlow != null) radialOuterGlow.color = new Color(0.22f, 0.91f, 1f, 0.25f + pulse * 0.35f);
             if (sonarIconImage != null) sonarIconImage.color = Color.Lerp(AccentCyan, Color.white, pulse * 0.5f);
-            if (cooldownTmp != null)
+            if (cooldownTmp != null && stateChanged)
             {
-                cooldownTmp.text = "掃描中";
-                cooldownTmp.color = AccentCyan;
+                SetCooldownText("掃描中", AccentCyan);
             }
         }
         else if (scanner.IsOnCooldown)
         {
-            radialFillRing.fillAmount = scanner.CooldownProgress01;
-            radialFillRing.color = new Color(0.32f, 0.64f, 0.96f, 0.95f);
-            if (radialOuterGlow != null) radialOuterGlow.color = new Color(0.22f, 0.60f, 0.95f, 0.08f);
-            if (sonarIconImage != null) sonarIconImage.color = new Color(0.45f, 0.62f, 0.76f, 0.55f);
+            bool stateChanged = lastScannerVisualState != 2;
+            lastScannerVisualState = 2;
+
+            float fill = scanner.CooldownProgress01;
+            if (stateChanged || Mathf.Abs(fill - lastRadialFillAmount) > 0.004f)
+            {
+                lastRadialFillAmount = fill;
+                radialFillRing.fillAmount = fill;
+            }
+            if (stateChanged)
+            {
+                radialFillRing.color = new Color(0.32f, 0.64f, 0.96f, 0.95f);
+                if (radialOuterGlow != null) radialOuterGlow.color = new Color(0.22f, 0.60f, 0.95f, 0.08f);
+                if (sonarIconImage != null) sonarIconImage.color = new Color(0.45f, 0.62f, 0.76f, 0.55f);
+            }
             if (cooldownTmp != null)
             {
-                cooldownTmp.text = $"{scanner.CooldownRemaining:F1}s";
-                cooldownTmp.color = new Color(0.82f, 0.92f, 1.0f, 0.98f);
+                int tenths = Mathf.RoundToInt(scanner.CooldownRemaining * 10f);
+                if (stateChanged || tenths != lastCooldownTenths)
+                {
+                    lastCooldownTenths = tenths;
+                    SetCooldownText($"{tenths * 0.1f:F1}s", new Color(0.82f, 0.92f, 1.0f, 0.98f));
+                }
             }
         }
         else
         {
-            float breathe = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.8f);
-            radialFillRing.fillAmount = 1f;
-            radialFillRing.color = Color.Lerp(AccentCyan, AccentEmerald, 0.32f);
-            if (radialOuterGlow != null) radialOuterGlow.color = new Color(0.22f, 0.94f, 0.88f, 0.14f + breathe * 0.16f);
-            if (sonarIconImage != null) sonarIconImage.color = Color.Lerp(AccentCyan, Color.white, breathe * 0.22f);
-            if (cooldownTmp != null)
+            bool stateChanged = lastScannerVisualState != 0;
+            lastScannerVisualState = 0;
+            lastCooldownTenths = -1;
+
+            if (stateChanged)
             {
-                cooldownTmp.text = "就緒";
-                cooldownTmp.color = AccentEmerald;
+                if (Mathf.Abs(lastRadialFillAmount - 1f) > 0.001f)
+                {
+                    lastRadialFillAmount = 1f;
+                    radialFillRing.fillAmount = 1f;
+                }
+                radialFillRing.color = Color.Lerp(AccentCyan, AccentEmerald, 0.32f);
+                if (cooldownTmp != null)
+                {
+                    SetCooldownText("就緒", AccentEmerald);
+                }
+            }
+
+            if (stateChanged || ambientPulseTick)
+            {
+                float breathe = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.8f);
+                if (radialOuterGlow != null) radialOuterGlow.color = new Color(0.22f, 0.94f, 0.88f, 0.14f + breathe * 0.16f);
+                if (sonarIconImage != null) sonarIconImage.color = Color.Lerp(AccentCyan, Color.white, breathe * 0.22f);
             }
         }
+    }
+
+    private void SetCooldownText(string text, Color color)
+    {
+        if (cooldownTmp == null) return;
+        if (!string.Equals(text, lastCooldownText, System.StringComparison.Ordinal))
+        {
+            lastCooldownText = text;
+            cooldownTmp.text = text;
+        }
+        cooldownTmp.color = color;
     }
 
     private void UpdateCenterConsolePrompt()
@@ -768,33 +953,49 @@ public sealed class Level01HudController : MonoBehaviour
 
         string interactBind = Level01Input.Binding("Interact");
         string keyLabel = string.IsNullOrEmpty(interactBind) ? "F" : interactBind;
-        centerPromptKeyText.text = keyLabel;
+        if (!string.Equals(keyLabel, lastCenterKeyText, System.StringComparison.Ordinal))
+        {
+            lastCenterKeyText = keyLabel;
+            centerPromptKeyText.text = keyLabel;
+        }
 
         float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 5.0f);
+        string actionLabel;
+        float desiredWidth;
+        Color accent;
         if (canInsert)
         {
             bool inRange = doorInteraction.IsPlayerInInteractRange;
-            Color accent = Color.Lerp(AccentGold, AccentEmerald, 0.25f);
-            centerPromptActionText.text = inRange ? "塞入電池" : "靠近插槽塞入電池";
-            centerPromptRect.sizeDelta = new Vector2(inRange ? 256f : 336f, 64f);
-            centerPromptKeyBg.color = accent;
-            centerPromptIcon.color = accent;
-            centerPromptBorder.color = new Color(accent.r, accent.g, accent.b, 0.55f + 0.45f * pulse);
+            accent = Color.Lerp(AccentGold, AccentEmerald, 0.25f);
+            actionLabel = inRange ? "塞入電池" : "靠近插槽塞入電池";
+            desiredWidth = inRange ? 256f : 336f;
         }
         else
         {
-            centerPromptActionText.text = "合成電池";
-            centerPromptRect.sizeDelta = new Vector2(256f, 64f);
-            centerPromptKeyBg.color = AccentCyan;
-            centerPromptIcon.color = AccentCyan;
-            centerPromptBorder.color = new Color(AccentCyan.r, AccentCyan.g, AccentCyan.b, 0.55f + 0.45f * pulse);
+            accent = AccentCyan;
+            actionLabel = "合成電池";
+            desiredWidth = 256f;
         }
 
+        if (!string.Equals(actionLabel, lastCenterActionText, System.StringComparison.Ordinal))
+        {
+            lastCenterActionText = actionLabel;
+            centerPromptActionText.text = actionLabel;
+        }
+        if (Mathf.Abs(desiredWidth - lastCenterWidth) > 0.5f)
+        {
+            lastCenterWidth = desiredWidth;
+            centerPromptRect.sizeDelta = new Vector2(desiredWidth, 64f);
+            centerPromptKeyBg.color = accent;
+            centerPromptIcon.color = accent;
+        }
+
+        centerPromptBorder.color = new Color(accent.r, accent.g, accent.b, 0.55f + 0.45f * pulse);
         float scale = 1f + 0.025f * pulse;
         centerPromptRect.localScale = new Vector3(scale, scale, 1f);
     }
 
-    private void UpdateContextualActionPill()
+    private void UpdateContextualActionPill(bool ambientPulseTick)
     {
         if (actionPillRoot == null || actionTmp == null || detector == null) return;
 
@@ -871,17 +1072,41 @@ public sealed class Level01HudController : MonoBehaviour
             return;
         }
 
-        if (!actionPillRoot.activeSelf) actionPillRoot.SetActive(true);
-        actionTmp.text = message;
-        actionTmp.color = Color.Lerp(SoftTextColor, accent, 0.22f);
-        actionPillDot.color = accent;
+        bool reactivated = !actionPillRoot.activeSelf;
+        if (reactivated) actionPillRoot.SetActive(true);
 
-        float borderAlpha = pulseBorder ? (0.45f + 0.45f * Mathf.Sin(Time.unscaledTime * 5.2f)) : 0.40f;
-        actionPillBorder.color = new Color(accent.r, accent.g, accent.b, borderAlpha);
+        bool messageChanged = reactivated || !string.Equals(message, lastActionMessage, System.StringComparison.Ordinal);
+        bool accentChanged = reactivated || accent != lastActionAccent;
 
-        Vector2 pref = actionTmp.GetPreferredValues(message);
-        float width = Mathf.Clamp(pref.x + 62f, 220f, 440f);
-        ((RectTransform)actionPillRoot.transform).sizeDelta = new Vector2(width, 52f);
+        if (messageChanged)
+        {
+            lastActionMessage = message;
+            actionTmp.text = message;
+            Vector2 pref = actionTmp.GetPreferredValues(message);
+            float width = Mathf.Clamp(pref.x + 62f, 220f, 440f);
+            if (Mathf.Abs(width - lastActionWidth) > 0.5f)
+            {
+                lastActionWidth = width;
+                ((RectTransform)actionPillRoot.transform).sizeDelta = new Vector2(width, 52f);
+            }
+        }
+
+        if (accentChanged)
+        {
+            lastActionAccent = accent;
+            actionTmp.color = Color.Lerp(SoftTextColor, accent, 0.22f);
+            actionPillDot.color = accent;
+            if (!pulseBorder)
+            {
+                actionPillBorder.color = new Color(accent.r, accent.g, accent.b, 0.40f);
+            }
+        }
+
+        if (pulseBorder && (messageChanged || accentChanged || ambientPulseTick))
+        {
+            float borderAlpha = 0.45f + 0.45f * Mathf.Sin(Time.unscaledTime * 5.2f);
+            actionPillBorder.color = new Color(accent.r, accent.g, accent.b, borderAlpha);
+        }
     }
 
     private void RefreshProgress()
@@ -980,7 +1205,7 @@ public sealed class Level01HudController : MonoBehaviour
         }
     }
 
-    private void UpdateProgressPulse()
+    private void UpdateProgressPulse(bool ambientPulseTick)
     {
         if (detector == null || progressCardBorder == null) return;
 
@@ -988,9 +1213,16 @@ public sealed class Level01HudController : MonoBehaviour
         bool doorOpen = doorInteraction != null && doorInteraction.IsOpen;
         bool synthesizing = doorInteraction != null && doorInteraction.IsSynthesizing;
 
+        int state = doorOpen ? 3 : synthesizing ? 2 : allMaterialsFound ? 1 : 0;
+        bool stateChanged = state != lastProgressPulseState;
+        lastProgressPulseState = state;
+
         if (doorOpen)
         {
-            progressCardBorder.color = new Color(AccentEmerald.r, AccentEmerald.g, AccentEmerald.b, 0.78f);
+            if (stateChanged)
+            {
+                progressCardBorder.color = new Color(AccentEmerald.r, AccentEmerald.g, AccentEmerald.b, 0.78f);
+            }
             if (progressIcon != null && progressIcon.sprite != sprites.GateIcon)
             {
                 RefreshProgress();
@@ -998,20 +1230,26 @@ public sealed class Level01HudController : MonoBehaviour
         }
         else if (synthesizing)
         {
+            if (!stateChanged && !ambientPulseTick) return;
             float pulse = 0.45f + 0.55f * Mathf.Sin(Time.unscaledTime * 8f);
             progressCardBorder.color = new Color(AccentCyan.r, AccentCyan.g, AccentCyan.b, pulse);
         }
         else if (allMaterialsFound)
         {
+            if (!stateChanged && !ambientPulseTick) return;
             float pulse = 0.45f + 0.45f * Mathf.Sin(Time.unscaledTime * 4f);
             progressCardBorder.color = new Color(AccentGold.r, AccentGold.g, AccentGold.b, pulse);
         }
         else
         {
-            progressCardBorder.color = PanelBorderColor;
-            int activeIdx = detector.CollectedSearchableCount;
-            if (activeIdx >= 0 && activeIdx < progressSegments.Count)
+            if (stateChanged)
             {
+                progressCardBorder.color = PanelBorderColor;
+            }
+            int activeIdx = detector.CollectedSearchableCount;
+            if (activeIdx >= 0 && activeIdx < progressSegments.Count && (stateChanged || activeIdx != lastPulsedSegmentIdx || ambientPulseTick))
+            {
+                lastPulsedSegmentIdx = activeIdx;
                 float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 3.5f);
                 progressSegments[activeIdx].color = Color.Lerp(MutedSlate, new Color(0.22f, 0.72f, 0.90f, 0.78f), pulse * 0.55f);
             }
