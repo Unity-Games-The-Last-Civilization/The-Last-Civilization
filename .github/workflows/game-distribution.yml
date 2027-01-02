@@ -1,0 +1,73 @@
+name: Windows x64 release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: tlc-windows-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && vars.TLC_RELEASE_ENABLED == 'true'
+    runs-on: [self-hosted, Windows, X64, tlc-unity-2023-1-22f1]
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          lfs: true
+          persist-credentials: false
+      - name: Verify main and select the next version
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $version = ./Distribution/Release.ps1 -Commit $env:GITHUB_SHA
+          "TLC_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Build, package and test on an isolated licensed runner
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP "gd-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if ((Get-Item $env:RUNNER_TEMP).PSDrive.Free -lt 30GB) { throw 'Insufficient workspace' }
+          ./Distribution/BuildPlayer.ps1 -ProjectCopy "$work/src" -Commit $env:GITHUB_SHA
+          ./Distribution/Package.ps1 -ProjectCopy "$work/src" -OutputRoot "$work/out" -Tools "$work/tools" -Commit $env:GITHUB_SHA -Version $env:TLC_VERSION
+          ./Distribution/Compile.ps1 -Tools "$work/check" -Install "$work/check/app" -Tests
+          & "$work/check/Tests.exe" "$work/fixture" "$work/results" "$work/out/Release"
+          if ($LASTEXITCODE) { throw 'Installation tests failed' }
+          ./Distribution/TestRelease.ps1 -Assets "$work/out/Release"
+          "TLC_ASSETS=$work/out/Release" >> $env:GITHUB_ENV
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-windows
+          path: ${{ env.TLC_ASSETS }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && vars.TLC_RELEASE_ENABLED == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: Distribution
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-windows
+          path: release-files
+      - name: Verify all draft assets before publication
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TLC_RELEASE_ENABLED: ${{ vars.TLC_RELEASE_ENABLED }}
+        run: ./Distribution/Release.ps1 -Commit $env:GITHUB_SHA -Assets ./release-files -Publish
