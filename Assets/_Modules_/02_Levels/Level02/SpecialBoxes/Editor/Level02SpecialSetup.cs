@@ -9,7 +9,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-/// <summary>第二關特殊箱與回收桶的編輯器工具：重複執行會重建同一組物件，不動其他箱子。</summary>
+/// <summary>第二關特殊箱與循環桶的編輯器工具：重複執行會重建同一組物件，不動其他箱子。</summary>
 public static class Level02SpecialSetup
 {
     // 要改數量時改這兩個數字再執行選單；也可以直接在場景複製箱子。
@@ -26,7 +26,7 @@ public static class Level02SpecialSetup
     private const float FloorY = 0.27f;
     private static readonly Vector3 BinPosition = new Vector3(3.2f, 0.25f, 5.6f);
 
-    [MenuItem("SDG Adventure/Level02/建立特殊箱與回收桶")]
+    [MenuItem("SDG Adventure/Level02/建立特殊箱與循環桶")]
     public static void Build()
     {
         string result;
@@ -48,7 +48,7 @@ public static class Level02SpecialSetup
         Debug.Log("[Level02 Special] " + result);
     }
 
-    /// <summary>依上方的數量補足特殊箱；已在場景裡的箱子與回收桶都不移動。</summary>
+    /// <summary>依上方的數量補足特殊箱；已在場景裡的箱子與循環桶都不移動。</summary>
     [MenuItem("SDG Adventure/Level02/補足特殊箱數量與亮度")]
     public static void TopUp()
     {
@@ -104,7 +104,7 @@ public static class Level02SpecialSetup
         File.WriteAllText("Logs/level02_special.txt", result);
     }
 
-    // 每個探測箱一個隱形剛體，讓現有存檔記住它指向哪個星星箱。
+    // 每個回收箱一個隱形剛體，讓現有存檔記住它指向哪個星星箱。
     private static int AddMemories(Transform bin)
     {
         int added = 0;
@@ -297,7 +297,7 @@ public static class Level02SpecialSetup
         var random = new System.Random(20261229);
         var spots = new List<Vector3>();
         var taken = existing == null ? new List<Vector3>() : existing.ToList();
-        // 依序為：平台、大門與回收桶前方；玩家出生點與偵測器。
+        // 依序為：平台、大門與循環桶前方；玩家出生點與偵測器。
         var keepClear = new[] { new Vector4(0f, 7f, 4.5f, 20.5f), new Vector4(5.5f, 14.5f, 4.5f, 8.5f) };
         for (float apart = 5.5f; spots.Count < count && apart > 1.5f; apart -= 0.5f)
             for (int tries = 0; tries < 3000 && spots.Count < count; tries++)

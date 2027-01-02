@@ -139,8 +139,7 @@ namespace C3TreasurePuzzle
 
         internal static Transform TryImportedRifle(Transform parent, float scale, ShadowCastingMode shadows)
         {
-            // This builder is also used by persistent objects; never change other chapters.
-            if (!parent || !C3LevelAudio.HandlesWeaponAudio(parent.gameObject.scene)) return null;
+            if (!parent || !EcoAdventureRuntime.SupportsQuantumRifle(parent.gameObject.scene)) return null;
             GameObject prefab = Resources.Load<GameObject>("Level03WeaponR1/M4A1_Visual");
             if (!prefab) return null;
             Transform wrapper = new GameObject("ReclaimedQuantumRifle_Visual").transform;

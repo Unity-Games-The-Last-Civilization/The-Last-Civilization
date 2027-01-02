@@ -17,7 +17,7 @@ namespace SDGAdventure.FrontEnd
         public float music = .8f;
         public float effects = 1f;
         public float ui = 1f;
-        public bool useAlternateMenuMusic;
+        public bool useAlternateMenuMusic = true;
         public AudioVolumes Audio => new AudioVolumes(master, music, ui, effects);
         public bool fullscreen = true;
         public int width;
@@ -132,7 +132,7 @@ namespace SDGAdventure.FrontEnd
             s.autoSave = ReadOwnerAutoSave();
             return s;
         }
-        internal static bool LoadMenuMusicSelection() => PlayerPrefs.GetInt(MenuMusicKey, 0) == 1;
+        internal static bool LoadMenuMusicSelection() => PlayerPrefs.GetInt(MenuMusicKey, 1) == 1;
 
         public static void SaveAndApply(SDGSettingsDataV1 s) => SaveAndApply(s, false);
 

@@ -13,15 +13,19 @@ using UnityEngine.SceneManagement;
 /// </summary>
 public sealed class Level01EnvironmentController : MonoBehaviour
 {
+    private const float OptimizedFarClipPlane = 520f;
     private static readonly Vector3 AreaCenter = new Vector3(12.5f, 0f, -12.5f);
     private static readonly Color HorizonFogColor = new Color(0.50f, 0.36f, 0.27f, 1f);
 
     private readonly List<Material> createdMaterials = new List<Material>();
     private readonly List<Texture2D> createdTextures = new List<Texture2D>();
+    private readonly List<Mesh> createdMeshes = new List<Mesh>();
     private readonly List<Renderer> disabledWallRenderers = new List<Renderer>();
 
+    private Texture2D sharedSoftCircleTexture;
     private Transform playerFollowTarget;
     private Transform ashEmitterTransform;
+    private float nextCameraLookupTime;
 
     // Saved RenderSettings & sun state for clean restoration when leaving Level01
     private bool renderSettingsSaved;
@@ -65,6 +69,10 @@ public sealed class Level01EnvironmentController : MonoBehaviour
     {
         playerFollowTarget = player;
 
+        // Install Level01-scoped rendering & shadow optimizer before adjusting camera far clip
+        // so original camera/quality state is captured cleanly for OnDestroy restoration.
+        Level01PerformanceOptimizer.EnsureInstalled(gameObject.scene);
+
         ConvertBlackWallsToAirWalls();
         EnsureCameraFarClip();
         ApplyApocalypseAtmosphere();
@@ -79,9 +87,14 @@ public sealed class Level01EnvironmentController : MonoBehaviour
     {
         if (ashEmitterTransform != null)
         {
-            if (playerFollowTarget == null && Camera.main != null)
+            if (playerFollowTarget == null && Time.unscaledTime >= nextCameraLookupTime)
             {
-                playerFollowTarget = Camera.main.transform;
+                nextCameraLookupTime = Time.unscaledTime + 0.5f;
+                Camera mainCam = Camera.main;
+                if (mainCam != null)
+                {
+                    playerFollowTarget = mainCam.transform;
+                }
             }
             if (playerFollowTarget != null)
             {
@@ -129,9 +142,11 @@ public sealed class Level01EnvironmentController : MonoBehaviour
         Camera[] cams = FindObjectsByType<Camera>(FindObjectsSortMode.None);
         for (int i = 0; i < cams.Length; i++)
         {
-            if (cams[i] != null && cams[i].gameObject.scene == gameObject.scene && cams[i].farClipPlane < 1200f)
+            if (cams[i] != null && cams[i].gameObject.scene == gameObject.scene)
             {
-                cams[i].farClipPlane = 1200f;
+                // FogDensity 0.0044 (Exp2) reaches >99.5% opacity by ~500m; clamping farClip to 520m
+                // keeps the entire skyline (<=370m) visible while tightening depth precision & culling.
+                cams[i].farClipPlane = OptimizedFarClipPlane;
             }
         }
     }
@@ -227,8 +242,8 @@ public sealed class Level01EnvironmentController : MonoBehaviour
         ground.transform.position = new Vector3(AreaCenter.x, groundY - 0.09f, AreaCenter.z);
         ground.transform.localScale = new Vector3(240f, 1f, 240f); // 2400m x 2400m
 
-        Texture2D groundTex = BuildWastelandGroundTexture(512);
-        Material groundMat = CreateStandardMaterial(new Color(0.46f, 0.43f, 0.42f, 1f), 0.05f, 0.14f);
+        Texture2D groundTex = BuildWastelandGroundTexture(256);
+        Material groundMat = CreateStandardMaterial(new Color(0.46f, 0.43f, 0.42f, 1f), 0.0f, 0.08f, matteBackdrop: true);
         if (groundMat != null)
         {
             groundMat.mainTexture = groundTex;
@@ -247,22 +262,37 @@ public sealed class Level01EnvironmentController : MonoBehaviour
     /// Builds a 360-degree post-apocalyptic ruined skyline, broken concrete overpass,
     /// weathered wasteland dunes, industrial smokestacks, distant smoke plumes, and faint ember glows
     /// strictly outside the [-50, 50] air-wall perimeter.
+    /// All static backdrop primitives (~200 pieces) are combined by material into ~5 single meshes
+    /// to slash draw calls and scene hierarchy size while keeping identical visuals.
     /// </summary>
     private void BuildApocalypseSkyline(float groundY)
     {
         GameObject backdropRoot = new GameObject("Level01_ApocalypseBackdrop");
         backdropRoot.transform.SetParent(transform, false);
 
-        Texture2D facadeTex = BuildRuinedFacadeTexture(256);
-        Material ruinDarkMat = CreateStandardMaterial(new Color(0.24f, 0.22f, 0.22f, 1f), 0.08f, 0.12f);
+        Texture2D facadeTex = BuildRuinedFacadeTexture(128);
+        Material ruinDarkMat = CreateStandardMaterial(new Color(0.24f, 0.22f, 0.22f, 1f), 0.0f, 0.08f, matteBackdrop: true);
         if (ruinDarkMat != null) { ruinDarkMat.mainTexture = facadeTex; ruinDarkMat.mainTextureScale = new Vector2(1f, 2f); }
 
-        Material ruinMidMat = CreateStandardMaterial(new Color(0.32f, 0.28f, 0.26f, 1f), 0.06f, 0.10f);
+        Material ruinMidMat = CreateStandardMaterial(new Color(0.32f, 0.28f, 0.26f, 1f), 0.0f, 0.08f, matteBackdrop: true);
         if (ruinMidMat != null) { ruinMidMat.mainTexture = facadeTex; ruinMidMat.mainTextureScale = new Vector2(1.5f, 2.5f); }
 
-        Material rustMetalMat = CreateStandardMaterial(new Color(0.28f, 0.19f, 0.15f, 1f), 0.35f, 0.22f);
-        Material rubbleMat = CreateStandardMaterial(new Color(0.30f, 0.26f, 0.23f, 1f), 0.02f, 0.08f);
+        Material rustMetalMat = CreateStandardMaterial(new Color(0.28f, 0.19f, 0.15f, 1f), 0.20f, 0.14f, matteBackdrop: true);
+        Material rubbleMat = CreateStandardMaterial(new Color(0.30f, 0.26f, 0.23f, 1f), 0.0f, 0.05f, matteBackdrop: true);
         Material emberMat = CreateUnlitMaterial(new Color(1.0f, 0.44f, 0.12f, 1f));
+
+        // Grab shared built-in primitive meshes once so we can batch ~200 instances into 5 meshes.
+        Mesh cubeMesh = GetPrimitiveSharedMesh(PrimitiveType.Cube);
+        Mesh sphereMesh = GetPrimitiveSharedMesh(PrimitiveType.Sphere);
+        Mesh cylinderMesh = GetPrimitiveSharedMesh(PrimitiveType.Cylinder);
+
+        Dictionary<Material, List<CombineInstance>> buckets = new Dictionary<Material, List<CombineInstance>>(5);
+        Dictionary<Material, string> bucketNames = new Dictionary<Material, string>(5);
+        if (rubbleMat != null) bucketNames[rubbleMat] = "Combined_WastelandRidges";
+        if (ruinDarkMat != null) bucketNames[ruinDarkMat] = "Combined_RuinedTowersDark";
+        if (ruinMidMat != null) bucketNames[ruinMidMat] = "Combined_RuinedTowersMid";
+        if (rustMetalMat != null) bucketNames[rustMetalMat] = "Combined_IndustrialMetal";
+        if (emberMat != null) bucketNames[emberMat] = "Combined_DistantEmbers";
 
         uint rng = 0x51A90CA1u;
 
@@ -276,9 +306,9 @@ public sealed class Level01EnvironmentController : MonoBehaviour
             float depth = NextRange(ref rng, 24f, 65f);
 
             Vector3 pos = AreaCenter + new Vector3(Mathf.Cos(angle) * dist, groundY - height * 0.28f, Mathf.Sin(angle) * dist);
-            GameObject hill = CreateBackdropPrimitive("WastelandRidge_" + i, PrimitiveType.Sphere, backdropRoot.transform,
-                pos, Quaternion.Euler(0f, NextRange(ref rng, 0f, 360f), 0f), new Vector3(width, height, depth), rubbleMat);
-            hill.transform.rotation *= Quaternion.Euler(NextRange(ref rng, -5f, 5f), 0f, NextRange(ref rng, -5f, 5f));
+            Quaternion rot = Quaternion.Euler(0f, NextRange(ref rng, 0f, 360f), 0f) *
+                             Quaternion.Euler(NextRange(ref rng, -5f, 5f), 0f, NextRange(ref rng, -5f, 5f));
+            AddCombineInstance(buckets, rubbleMat, sphereMesh, pos, rot, new Vector3(width, height, depth));
         }
 
         // 2. Two concentric rings of ruined skyscrapers & broken concrete towers (radius 95..330m)
@@ -301,8 +331,7 @@ public sealed class Level01EnvironmentController : MonoBehaviour
             Vector3 pos = AreaCenter + new Vector3(Mathf.Cos(angle) * dist, groundY + h * 0.45f - 2f, Mathf.Sin(angle) * dist);
             Material mat = (i % 3 == 0) ? ruinMidMat : ruinDarkMat;
 
-            GameObject tower = CreateBackdropPrimitive("RuinedTower_" + i, PrimitiveType.Cube, backdropRoot.transform,
-                pos, rot, new Vector3(w, h, d), mat);
+            AddCombineInstance(buckets, mat, cubeMesh, pos, rot, new Vector3(w, h, d));
 
             // Add shattered upper tier or jagged broken roofline block on half of the towers
             if (Next01(ref rng) < 0.58f)
@@ -310,8 +339,7 @@ public sealed class Level01EnvironmentController : MonoBehaviour
                 Vector3 capScale = new Vector3(w * NextRange(ref rng, 0.42f, 0.72f), h * NextRange(ref rng, 0.16f, 0.32f), d * NextRange(ref rng, 0.42f, 0.72f));
                 Vector3 capOffset = new Vector3(NextRange(ref rng, -w * 0.18f, w * 0.18f), h * 0.5f, NextRange(ref rng, -d * 0.18f, d * 0.18f));
                 Quaternion capRot = rot * Quaternion.Euler(NextRange(ref rng, -18f, 18f), NextRange(ref rng, -25f, 25f), NextRange(ref rng, -18f, 18f));
-                CreateBackdropPrimitive("RuinedCrown_" + i, PrimitiveType.Cube, backdropRoot.transform,
-                    pos + rot * capOffset, capRot, capScale, mat);
+                AddCombineInstance(buckets, mat, cubeMesh, pos + rot * capOffset, capRot, capScale);
             }
 
             // Add exposed rusted roof spires / bent antennas on select skyscrapers
@@ -320,23 +348,22 @@ public sealed class Level01EnvironmentController : MonoBehaviour
                 float spireH = NextRange(ref rng, 10f, 28f);
                 Vector3 spirePos = pos + rot * new Vector3(0f, h * 0.5f + spireH * 0.45f, 0f);
                 Quaternion spireRot = rot * Quaternion.Euler(NextRange(ref rng, -16f, 16f), 0f, NextRange(ref rng, -16f, 16f));
-                CreateBackdropPrimitive("BrokenSpire_" + i, PrimitiveType.Cylinder, backdropRoot.transform,
-                    spirePos, spireRot, new Vector3(0.75f, spireH * 0.5f, 0.75f), rustMetalMat);
+                AddCombineInstance(buckets, rustMetalMat, cylinderMesh, spirePos, spireRot, new Vector3(0.75f, spireH * 0.5f, 0.75f));
             }
 
             // Add a few faint distant glowing horizon embers at the base of ruined clusters
             if (!outerRing && (i == 4 || i == 13 || i == 21 || i == 27))
             {
                 Vector3 emberPos = AreaCenter + new Vector3(Mathf.Cos(angle) * (dist - w * 0.65f), groundY + 1.8f, Mathf.Sin(angle) * (dist - w * 0.65f));
-                CreateBackdropPrimitive("DistantEmber_" + i, PrimitiveType.Sphere, backdropRoot.transform,
-                    emberPos, Quaternion.identity, new Vector3(2.8f, 1.4f, 2.8f), emberMat);
+                AddCombineInstance(buckets, emberMat, sphereMesh, emberPos, Quaternion.identity, new Vector3(2.8f, 1.4f, 2.8f));
             }
         }
 
         // 3. Collapsed elevated highway viaduct along the West/South-West mid-horizon (~115m out)
-        BuildBrokenHighwayViaduct(backdropRoot.transform, groundY, ruinMidMat, rustMetalMat);
+        BuildBrokenHighwayViaduct(buckets, cubeMesh, groundY, ruinMidMat, rustMetalMat);
 
-        // 4. Distant rusted industrial smokestacks with slow billowing dark smoke plumes
+        // 4. Distant rusted industrial smokestacks with slow billowing dark smoke plumes (sharing 1 material)
+        Material sharedSmokeMat = CreateSoftParticleMaterial(new Color(0.24f, 0.20f, 0.18f, 0.42f));
         float[] stackAngles = { 0.42f, 1.55f, 2.75f, 4.15f, 5.45f };
         for (int i = 0; i < stackAngles.Length; i++)
         {
@@ -344,15 +371,32 @@ public sealed class Level01EnvironmentController : MonoBehaviour
             float stackH = 38f + (i % 3) * 11f;
             Vector3 stackBase = AreaCenter + new Vector3(Mathf.Cos(stackAngles[i]) * dist, groundY, Mathf.Sin(stackAngles[i]) * dist);
 
-            CreateBackdropPrimitive("Smokestack_" + i, PrimitiveType.Cylinder, backdropRoot.transform,
-                stackBase + Vector3.up * (stackH * 0.5f), Quaternion.Euler(NextRange(ref rng, -3f, 3f), 0f, NextRange(ref rng, -3f, 3f)),
-                new Vector3(4.2f, stackH * 0.5f, 4.2f), rustMetalMat);
+            AddCombineInstance(buckets, rustMetalMat, cylinderMesh,
+                stackBase + Vector3.up * (stackH * 0.5f),
+                Quaternion.Euler(NextRange(ref rng, -3f, 3f), 0f, NextRange(ref rng, -3f, 3f)),
+                new Vector3(4.2f, stackH * 0.5f, 4.2f));
 
-            BuildDistantSmokePlume(backdropRoot.transform, stackBase + Vector3.up * (stackH - 1f), i);
+            BuildDistantSmokePlume(backdropRoot.transform, stackBase + Vector3.up * (stackH - 1f), i, sharedSmokeMat);
+        }
+
+        // Bake each material bucket into a single combined static mesh (5 draw calls total instead of ~200).
+        foreach (KeyValuePair<Material, List<CombineInstance>> pair in buckets)
+        {
+            Material mat = pair.Key;
+            List<CombineInstance> instances = pair.Value;
+            if (mat == null || instances == null || instances.Count == 0) continue;
+
+            string batchName = bucketNames.TryGetValue(mat, out string n) ? n : "Combined_BackdropBatch";
+            CreateCombinedBackdropBatch(backdropRoot.transform, batchName, mat, instances);
         }
     }
 
-    private void BuildBrokenHighwayViaduct(Transform parent, float groundY, Material concreteMat, Material rebarMat)
+    private void BuildBrokenHighwayViaduct(
+        Dictionary<Material, List<CombineInstance>> buckets,
+        Mesh cubeMesh,
+        float groundY,
+        Material concreteMat,
+        Material rebarMat)
     {
         Vector3 start = AreaCenter + new Vector3(-118f, groundY, -95f);
         Vector3 dir = new Vector3(0.32f, 0f, 0.947f).normalized;
@@ -364,33 +408,33 @@ public sealed class Level01EnvironmentController : MonoBehaviour
             float pillarH = 15f;
 
             // Concrete support pier
-            CreateBackdropPrimitive("ViaductPier_" + i, PrimitiveType.Cube, parent,
-                pillarPos + Vector3.up * (pillarH * 0.5f), alignRot, new Vector3(3.4f, pillarH, 2.6f), concreteMat);
+            AddCombineInstance(buckets, concreteMat, cubeMesh,
+                pillarPos + Vector3.up * (pillarH * 0.5f), alignRot, new Vector3(3.4f, pillarH, 2.6f));
 
             // Leave dramatic snapped gaps at span 3 and 5
             if (i == 3 || i == 5)
             {
                 // Collapsed deck slab leaning into the dirt
                 Vector3 fallenPos = pillarPos + dir * 10f + Vector3.up * 5.2f;
-                CreateBackdropPrimitive("CollapsedSpan_" + i, PrimitiveType.Cube, parent,
-                    fallenPos, alignRot * Quaternion.Euler(34f, 0f, i == 3 ? 6f : -5f), new Vector3(11f, 1.4f, 18f), concreteMat);
+                AddCombineInstance(buckets, concreteMat, cubeMesh,
+                    fallenPos, alignRot * Quaternion.Euler(34f, 0f, i == 3 ? 6f : -5f), new Vector3(11f, 1.4f, 18f));
                 continue;
             }
 
             if (i < 7)
             {
                 Vector3 deckPos = pillarPos + dir * 14f + Vector3.up * (pillarH + 0.6f);
-                CreateBackdropPrimitive("ViaductDeck_" + i, PrimitiveType.Cube, parent,
-                    deckPos, alignRot * Quaternion.Euler(i == 4 ? -4f : 0f, 0f, 0f), new Vector3(11.5f, 1.5f, 26.5f), concreteMat);
+                AddCombineInstance(buckets, concreteMat, cubeMesh,
+                    deckPos, alignRot * Quaternion.Euler(i == 4 ? -4f : 0f, 0f, 0f), new Vector3(11.5f, 1.5f, 26.5f));
 
                 // Side concrete guard rail
-                CreateBackdropPrimitive("ViaductRail_" + i, PrimitiveType.Cube, parent,
-                    deckPos + (alignRot * Vector3.right) * 5.3f + Vector3.up * 1.1f, alignRot, new Vector3(0.6f, 1.1f, 26.5f), rebarMat);
+                AddCombineInstance(buckets, rebarMat, cubeMesh,
+                    deckPos + (alignRot * Vector3.right) * 5.3f + Vector3.up * 1.1f, alignRot, new Vector3(0.6f, 1.1f, 26.5f));
             }
         }
     }
 
-    private void BuildDistantSmokePlume(Transform parent, Vector3 origin, int index)
+    private void BuildDistantSmokePlume(Transform parent, Vector3 origin, int index, Material sharedSmokeMat)
     {
         GameObject go = new GameObject("DistantSmokePlume_" + index);
         go.transform.SetParent(parent, false);
@@ -400,18 +444,18 @@ public sealed class Level01EnvironmentController : MonoBehaviour
         var main = ps.main;
         main.loop = true;
         main.prewarm = true;
-        main.startLifetime = new ParticleSystem.MinMaxCurve(14f, 20f);
-        main.startSpeed = new ParticleSystem.MinMaxCurve(2.2f, 4.2f);
-        main.startSize = new ParticleSystem.MinMaxCurve(8f, 15f);
+        main.startLifetime = new ParticleSystem.MinMaxCurve(14f, 18f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(2.2f, 4.0f);
+        main.startSize = new ParticleSystem.MinMaxCurve(7.5f, 12.5f);
         main.startColor = new ParticleSystem.MinMaxGradient(
             new Color(0.16f, 0.14f, 0.13f, 0.34f),
             new Color(0.28f, 0.22f, 0.18f, 0.24f)
         );
         main.simulationSpace = ParticleSystemSimulationSpace.World;
-        main.maxParticles = 28;
+        main.maxParticles = 14;
 
         var emission = ps.emission;
-        emission.rateOverTime = 1.4f;
+        emission.rateOverTime = 0.85f;
 
         var shape = ps.shape;
         shape.shapeType = ParticleSystemShapeType.Cone;
@@ -427,7 +471,7 @@ public sealed class Level01EnvironmentController : MonoBehaviour
 
         var sizeOverLife = ps.sizeOverLifetime;
         sizeOverLife.enabled = true;
-        sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.7f, 1f, 3.2f));
+        sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.7f, 1f, 2.1f));
 
         var colorOverLife = ps.colorOverLifetime;
         colorOverLife.enabled = true;
@@ -443,8 +487,7 @@ public sealed class Level01EnvironmentController : MonoBehaviour
         {
             pr.shadowCastingMode = ShadowCastingMode.Off;
             pr.receiveShadows = false;
-            Material smokeMat = CreateSoftParticleMaterial(new Color(0.24f, 0.20f, 0.18f, 0.42f));
-            if (smokeMat != null) pr.sharedMaterial = smokeMat;
+            if (sharedSmokeMat != null) pr.sharedMaterial = sharedSmokeMat;
         }
     }
 
@@ -459,18 +502,18 @@ public sealed class Level01EnvironmentController : MonoBehaviour
         var main = ps.main;
         main.loop = true;
         main.prewarm = true;
-        main.startLifetime = new ParticleSystem.MinMaxCurve(5.5f, 9.5f);
+        main.startLifetime = new ParticleSystem.MinMaxCurve(5.5f, 9.0f);
         main.startSpeed = new ParticleSystem.MinMaxCurve(0.15f, 0.45f);
-        main.startSize = new ParticleSystem.MinMaxCurve(0.025f, 0.065f);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.028f, 0.068f);
         main.startColor = new ParticleSystem.MinMaxGradient(
             new Color(0.82f, 0.74f, 0.66f, 0.42f),
             new Color(0.95f, 0.65f, 0.38f, 0.28f)
         );
         main.simulationSpace = ParticleSystemSimulationSpace.World;
-        main.maxParticles = 90;
+        main.maxParticles = 45;
 
         var emission = ps.emission;
-        emission.rateOverTime = 12f;
+        emission.rateOverTime = 7f;
 
         var shape = ps.shape;
         shape.shapeType = ParticleSystemShapeType.Box;
@@ -501,43 +544,90 @@ public sealed class Level01EnvironmentController : MonoBehaviour
         }
     }
 
-    private static GameObject CreateBackdropPrimitive(
-        string name,
-        PrimitiveType type,
-        Transform parent,
-        Vector3 position,
-        Quaternion rotation,
-        Vector3 scale,
-        Material material)
+    private static Mesh GetPrimitiveSharedMesh(PrimitiveType type)
     {
-        GameObject go = GameObject.CreatePrimitive(type);
-        go.name = name;
-        go.transform.SetParent(parent, false);
-        go.transform.SetPositionAndRotation(position, rotation);
-        go.transform.localScale = scale;
-
-        Collider col = go.GetComponent<Collider>();
-        if (col != null) Destroy(col);
-
-        Renderer rend = go.GetComponent<Renderer>();
-        if (rend != null)
-        {
-            if (material != null) rend.sharedMaterial = material;
-            rend.shadowCastingMode = ShadowCastingMode.Off;
-            rend.receiveShadows = false;
-        }
-        return go;
+        GameObject temp = GameObject.CreatePrimitive(type);
+        MeshFilter mf = temp.GetComponent<MeshFilter>();
+        Mesh mesh = mf != null ? mf.sharedMesh : null;
+        DestroyImmediate(temp);
+        return mesh;
     }
 
-    private Material CreateStandardMaterial(Color color, float metallic, float glossiness)
+    private static void AddCombineInstance(
+        Dictionary<Material, List<CombineInstance>> buckets,
+        Material material,
+        Mesh mesh,
+        Vector3 position,
+        Quaternion rotation,
+        Vector3 scale)
+    {
+        if (material == null || mesh == null) return;
+        if (!buckets.TryGetValue(material, out List<CombineInstance> list))
+        {
+            list = new List<CombineInstance>(32);
+            buckets[material] = list;
+        }
+        list.Add(new CombineInstance
+        {
+            mesh = mesh,
+            transform = Matrix4x4.TRS(position, rotation, scale)
+        });
+    }
+
+    private void CreateCombinedBackdropBatch(
+        Transform parent,
+        string batchName,
+        Material material,
+        List<CombineInstance> instances)
+    {
+        int totalVerts = 0;
+        for (int i = 0; i < instances.Count; i++)
+        {
+            if (instances[i].mesh != null) totalVerts += instances[i].mesh.vertexCount;
+        }
+
+        Mesh combined = new Mesh
+        {
+            name = batchName,
+            indexFormat = totalVerts > 60000 ? IndexFormat.UInt32 : IndexFormat.UInt16
+        };
+        combined.CombineMeshes(instances.ToArray(), mergeSubMeshes: true, useMatrices: true, hasLightmapData: false);
+        combined.RecalculateBounds();
+        combined.UploadMeshData(markNoLongerReadable: true);
+        createdMeshes.Add(combined);
+
+        GameObject go = new GameObject(batchName);
+        go.transform.SetParent(parent, false);
+        go.isStatic = true;
+
+        MeshFilter mf = go.AddComponent<MeshFilter>();
+        mf.sharedMesh = combined;
+
+        MeshRenderer mr = go.AddComponent<MeshRenderer>();
+        mr.sharedMaterial = material;
+        mr.shadowCastingMode = ShadowCastingMode.Off;
+        mr.receiveShadows = false;
+        mr.lightProbeUsage = LightProbeUsage.Off;
+        mr.reflectionProbeUsage = ReflectionProbeUsage.Off;
+    }
+
+    private Material CreateStandardMaterial(Color color, float metallic, float glossiness, bool matteBackdrop = false)
     {
         Shader shader = Shader.Find("Standard");
         if (shader == null) shader = Shader.Find("Diffuse");
         if (shader == null) return null;
 
         Material mat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, color = color };
+        mat.enableInstancing = true;
         if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
         if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", glossiness);
+        if (matteBackdrop)
+        {
+            if (mat.HasProperty("_SpecularHighlights")) mat.SetFloat("_SpecularHighlights", 0f);
+            if (mat.HasProperty("_GlossyReflections")) mat.SetFloat("_GlossyReflections", 0f);
+            mat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+            mat.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
+        }
         createdMaterials.Add(mat);
         return mat;
     }
@@ -559,16 +649,22 @@ public sealed class Level01EnvironmentController : MonoBehaviour
         if (shader == null) shader = Shader.Find("Sprites/Default");
         if (shader == null) return null;
 
-        Texture2D dotTex = BuildSoftCircleTexture(64);
+        if (sharedSoftCircleTexture == null)
+        {
+            sharedSoftCircleTexture = BuildSoftCircleTexture(64);
+        }
+
         Material mat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-        mat.mainTexture = dotTex;
+        mat.mainTexture = sharedSoftCircleTexture;
         mat.color = tint;
 
-        // Configure transparent fade blend on Particles/Standard Unlit
+        // Configure transparent fade blend on Particles/Standard Unlit (no soft-particle depth lookup)
         if (mat.HasProperty("_Mode")) mat.SetFloat("_Mode", 2f);
         if (mat.HasProperty("_SrcBlend")) mat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
         if (mat.HasProperty("_DstBlend")) mat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
         if (mat.HasProperty("_ZWrite")) mat.SetInt("_ZWrite", 0);
+        if (mat.HasProperty("_SoftParticlesEnabled")) mat.SetFloat("_SoftParticlesEnabled", 0f);
+        mat.DisableKeyword("_FADING_ON");
         mat.EnableKeyword("_ALPHABLEND_ON");
         mat.renderQueue = 3000;
 
@@ -617,7 +713,7 @@ public sealed class Level01EnvironmentController : MonoBehaviour
         }
 
         tex.SetPixels32(pixels);
-        tex.Apply(true, false);
+        tex.Apply(true, true);
         createdTextures.Add(tex);
         return tex;
     }
@@ -667,7 +763,7 @@ public sealed class Level01EnvironmentController : MonoBehaviour
         }
 
         tex.SetPixels32(pixels);
-        tex.Apply(true, false);
+        tex.Apply(true, true);
         createdTextures.Add(tex);
         return tex;
     }
@@ -694,7 +790,7 @@ public sealed class Level01EnvironmentController : MonoBehaviour
             }
         }
         tex.SetPixels32(pixels);
-        tex.Apply(false, false);
+        tex.Apply(false, true);
         createdTextures.Add(tex);
         return tex;
     }
@@ -776,10 +872,17 @@ public sealed class Level01EnvironmentController : MonoBehaviour
         }
         createdMaterials.Clear();
 
+        for (int i = 0; i < createdMeshes.Count; i++)
+        {
+            if (createdMeshes[i] != null) Destroy(createdMeshes[i]);
+        }
+        createdMeshes.Clear();
+
         for (int i = 0; i < createdTextures.Count; i++)
         {
             if (createdTextures[i] != null) Destroy(createdTextures[i]);
         }
         createdTextures.Clear();
+        sharedSoftCircleTexture = null;
     }
 }

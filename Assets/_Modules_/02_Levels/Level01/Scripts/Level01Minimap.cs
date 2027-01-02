@@ -55,6 +55,11 @@ public sealed class Level01Minimap : MonoBehaviour
 
     private bool isHiddenAfterBattery;
     private float hideFadeAlpha = 1f;
+    private Camera cachedMainCamera;
+    private Vector2 lastPlayerMarkerPos = new Vector2(float.NaN, float.NaN);
+    private float lastPlayerYawAngle = float.NaN;
+    private int lastReadyForBatteryState = -1;
+    private int lastDoorOpenState = -1;
 
     public bool IsHiddenAfterBattery => isHiddenAfterBattery;
 
@@ -242,11 +247,19 @@ public sealed class Level01Minimap : MonoBehaviour
         if (playerTransform == null || playerMarker == null || mapViewport == null) return;
 
         Vector2 localPos = WorldToMapLocal(playerTransform.position, clampToBounds: true);
-        playerMarker.anchoredPosition = localPos;
-        if (fovConeMarker != null) fovConeMarker.anchoredPosition = localPos;
+        if (float.IsNaN(lastPlayerMarkerPos.x) || (localPos - lastPlayerMarkerPos).sqrMagnitude > 0.01f)
+        {
+            lastPlayerMarkerPos = localPos;
+            playerMarker.anchoredPosition = localPos;
+            if (fovConeMarker != null) fovConeMarker.anchoredPosition = localPos;
+        }
 
         Vector3 forward = playerTransform.forward;
-        Camera cam = Camera.main;
+        if (cachedMainCamera == null || !cachedMainCamera.enabled || !cachedMainCamera.gameObject.activeInHierarchy)
+        {
+            cachedMainCamera = Camera.main;
+        }
+        Camera cam = cachedMainCamera;
         if (cam != null && cam.enabled)
         {
             Vector3 camFwd = cam.transform.forward;
@@ -261,9 +274,13 @@ public sealed class Level01Minimap : MonoBehaviour
 
         // +Z is UP on the North-up minimap; +X is RIGHT -> clockwise rotation is negative Z in UI.
         float zAngle = -Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
-        Quaternion rot = Quaternion.Euler(0f, 0f, zAngle);
-        playerMarker.localRotation = rot;
-        if (fovConeMarker != null) fovConeMarker.localRotation = rot;
+        if (float.IsNaN(lastPlayerYawAngle) || Mathf.Abs(Mathf.DeltaAngle(lastPlayerYawAngle, zAngle)) > 0.1f)
+        {
+            lastPlayerYawAngle = zAngle;
+            Quaternion rot = Quaternion.Euler(0f, 0f, zAngle);
+            playerMarker.localRotation = rot;
+            if (fovConeMarker != null) fovConeMarker.localRotation = rot;
+        }
     }
 
     private void UpdateActiveScanPing()
@@ -294,9 +311,11 @@ public sealed class Level01Minimap : MonoBehaviour
         if (doorInteraction == null) return;
 
         bool readyForBattery = detector != null && detector.IsAllSearchablesFound() && !doorInteraction.IsBatteryInserted;
+        int readyState = readyForBattery ? 1 : 0;
 
-        if (consoleMarkerImage != null)
+        if (consoleMarkerImage != null && readyState != lastReadyForBatteryState)
         {
+            lastReadyForBatteryState = readyState;
             consoleMarkerImage.color = readyForBattery
                 ? new Color(1f, 0.84f, 0.25f, 1f)
                 : new Color(0.68f, 0.82f, 0.94f, 0.80f);
@@ -317,8 +336,10 @@ public sealed class Level01Minimap : MonoBehaviour
             }
         }
 
-        if (gateMarkerImage != null)
+        int openState = doorInteraction.IsOpen ? 1 : 0;
+        if (gateMarkerImage != null && openState != lastDoorOpenState)
         {
+            lastDoorOpenState = openState;
             gateMarkerImage.color = doorInteraction.IsOpen
                 ? new Color(0.28f, 0.96f, 0.62f, 1f)
                 : new Color(0.55f, 0.85f, 1f, 0.9f);

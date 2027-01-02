@@ -93,6 +93,7 @@ namespace SDGAdventure.Shared
         private Text prompt;
         private GameObject backing;
         private Image veil;
+        private PassageCinematic cinematic;
         private bool reported;
         private bool finished;
         private bool previousCursorVisible;
@@ -222,6 +223,14 @@ namespace SDGAdventure.Shared
 
         private void LateUpdate()
         {
+            if (cinematic != null)
+            {
+                if (input && input.Context != PlayerInputContext.Inactive)
+                    input.SetContext(PlayerInputContext.Inactive);
+                if (PlayerCursor.LockState != CursorLockMode.Locked)
+                    PlayerCursor.LockState = CursorLockMode.Locked;
+                if (Cursor.visible) Cursor.visible = false;
+            }
             if (TransitionActive || finished) return;
             if (!input && player) ConnectInput();
             bool attempted = pressedFrame == Time.frameCount;
@@ -311,33 +320,60 @@ namespace SDGAdventure.Shared
                     openingAudio.volume = initialVolume * Mathf.Clamp01((FadeSeconds - elapsed) / AudioFadeSeconds);
             } while (elapsed < FadeSeconds || !door.IsOpen);
 
-            // Present an opaque frame before the existing synchronous scene handoff.
+            // Present an opaque frame before reporting completion.
             yield return null;
             string error = "The current level could not confirm completion.";
+            bool confirmed = false;
             try
             {
-                if (IsUnlocked && (reported || Saves.PassageOpen(chapter) || Saves.HasReceipt(chapter) || reportCompletion()))
-                {
-                    reported = true;
-                    if (showEnding != null)
-                    {
-                        showEnding();
-                        finished = true;
-                        Release(false);
-                        yield break;
-                    }
+                confirmed = IsUnlocked && (reported || Saves.PassageOpen(chapter) ||
+                    Saves.HasReceipt(chapter) || reportCompletion());
+            }
+            catch (Exception exception)
+            {
+                error = exception.ToString();
+            }
+            if (!confirmed)
+            {
+                Recover(error);
+                yield break;
+            }
 
-                    if (chapter > 0)
+            reported = true;
+            if (showEnding == null && !entrance && chapter >= 1 && chapter <= 3)
+            {
+                cinematic = new PassageCinematic();
+                if (cinematic.Begin(chapter, veil.transform))
+                {
+                    while (cinematic.ContinuePlayback())
+                        yield return null;
+                }
+                bool skipped = cinematic.Skipped;
+                StopCinematic();
+                if (skipped) yield return null;
+            }
+
+            try
+            {
+                if (showEnding != null)
+                {
+                    showEnding();
+                    finished = true;
+                    Release(false);
+                    yield break;
+                }
+
+                if (chapter > 0)
+                {
+                    if (Saves.Travel(this, veil, out error))
                     {
-                        if (Saves.Travel(this, veil, out error))
-                        {
-                            veil = null; // The save session owns the opaque overlay until arrival.
-                            finished = true;
-                            yield break;
-                        }
-                        Recover(error);
+                        veil = null; // The save session owns the opaque overlay until arrival.
+                        finished = true;
                         yield break;
                     }
+                }
+                else
+                {
                     var coordinator = ModuleCoordinator.Instance;
                     if (coordinator && (restoredDestination == null
                         ? coordinator.TryLaunchNext(out error)
@@ -353,6 +389,12 @@ namespace SDGAdventure.Shared
                 error = exception.ToString();
             }
             Recover(error);
+        }
+
+        private void StopCinematic()
+        {
+            cinematic?.Dispose();
+            cinematic = null;
         }
 
         private void Recover(string reason)
@@ -386,6 +428,7 @@ namespace SDGAdventure.Shared
             if (input) input.InteractPressed -= QueueInteraction;
             pressedFrame = -1;
             StopAllCoroutines();
+            StopCinematic();
             if (backing) backing.SetActive(false);
             if (TransitionActive) Release(!finished);
         }

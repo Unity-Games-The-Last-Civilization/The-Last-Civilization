@@ -6,8 +6,8 @@ using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 /// <summary>
-/// 只用 ◇ 指標標示星星箱（不顯示右上角面板），在回收桶收到探測箱後出現。
-/// 每個探測箱多標示一個隨機星星箱，可以累積；每個指標鎖定後不更換，直到該箱放上平台。
+/// 只用 ◇ 指標標示星星箱（不顯示右上角面板），在循環桶收到回收箱後出現。
+/// 每個回收箱多標示一個隨機星星箱，可以累積；每個指標鎖定後不更換，直到該箱放上平台。
 /// </summary>
 public sealed class Level02StarGuide : MonoBehaviour
 {
@@ -22,7 +22,7 @@ public sealed class Level02StarGuide : MonoBehaviour
 
     private readonly List<Pointer> pointers = new List<Pointer>();
     private int requests, answered;
-    // 每個探測箱對應一個隱形剛體，用位置記下指向哪個星星箱；現有存檔會保存剛體，所以讀檔後指向不變。
+    // 每個回收箱對應一個隱形剛體，用位置記下指向哪個星星箱；現有存檔會保存剛體，所以讀檔後指向不變。
     private readonly List<Transform> memories = new List<Transform>();
     private readonly List<Rigidbody> stars = new List<Rigidbody>();
 

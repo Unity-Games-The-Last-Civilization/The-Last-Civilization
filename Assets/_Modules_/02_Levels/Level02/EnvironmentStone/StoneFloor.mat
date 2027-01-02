@@ -33,7 +33,7 @@ Material:
     - _Bump: 1.2
     - _EdgeGrime: 0
     - _Glossiness: 0.55
-    - _Glow: 0.9
+    - _Glow: 1.6
     - _Grime: 0.2
     - _Metallic: 0.25
     - _TileSize: 5
