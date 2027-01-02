@@ -41,7 +41,7 @@ namespace SDGAdventure.FrontEnd
                 image.raycastTarget = false;
                 var fitter = layer.GetComponent<AspectRatioFitter>();
                 fitter.aspectRatio = (float)clip.width / clip.height;
-                fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+                fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
             }
 
             target = new RenderTexture((int)clip.width, (int)clip.height, 0, RenderTextureFormat.ARGB32)

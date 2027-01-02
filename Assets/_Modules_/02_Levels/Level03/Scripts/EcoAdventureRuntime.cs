@@ -37,6 +37,10 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
     // Story-3 crafted weapon persists across scenes. The Level04 world pickup is level-exclusive.
     private const string Level04ScenePath = "Assets/_Modules_/02_Levels/Level04/Imported/Scenes/SampleScene.unity";
     private static bool IsLevel04Scene() => SceneManager.GetActiveScene().path == Level04ScenePath;
+
+    internal static bool SupportsQuantumRifle(Scene scene) =>
+        C3M4A1ShotVfx.IsLevel03(scene) || scene.path == Level04ScenePath ||
+        (scene.name == "DontDestroyOnLoad" && IsLevel04Scene());
     public const string MetalId = "eco_recycled_metal";
     public const string PlasticId = "eco_recycled_plastic";
     public const string CircuitId = "eco_recovered_circuit";
@@ -1237,11 +1241,10 @@ public sealed class EcoAdventureRuntime : MonoBehaviour
                 visual.SetThirdPersonPresentation(rig, thirdPerson, aiming);
                 if (thirdPerson) return; // Final visual pose is owned by the view after the camera rig.
             }
-            C3WorkerAppearance worker = thirdPerson ? rig.GetComponent<C3WorkerAppearance>() : null;
-            Transform parent = thirdPerson && worker && worker.ItemHand ? worker.ItemHand :
+            var worker = thirdPerson ? rig.GetComponent<SDGAdventure.CompletePlayer.CompletePlayerWorkerAppearance>() : null;
+            Transform parent = thirdPerson && worker && worker.RightHand ? worker.RightHand :
                 thirdPerson ? rig.transform : activeCamera.transform;
-            bool handAttached = thirdPerson && worker && parent == worker.ItemHand;
-            // R5e only changes the imported Level03 FPS viewmodel offsets.
+            bool handAttached = thirdPerson && worker && parent == worker.RightHand;
             Vector3 fpsTarget = visual != null && visual.UsesR5ePresentation ? visual.FirstPersonTarget(aiming) :
                 aiming ? new Vector3(0f, -0.20f, 0.52f) : new Vector3(0.32f, -0.29f, 0.55f);
             if (weaponModel.transform.parent != parent)

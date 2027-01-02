@@ -1,5 +1,8 @@
-﻿using System;
+using System;
 using System.IO;
+using System.Collections;
+using SDGAdventure.Shared;
+using SDGAdventure.SharedPlayer;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
@@ -50,6 +53,17 @@ namespace SDGAdventure.FrontEnd
         private float statusUntil;
         private Texture2D runtimeThumbnail;
 
+        private static int initialScene;
+        private PassageCinematic opening;
+        private GameObject openingOverlay;
+        private EventSystem suspendedEvents;
+        private CursorLockMode previousLock;
+        private bool previousVisible;
+        internal bool OpeningActive => opening != null;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void RecordInitialScene() => initialScene = SceneManager.GetActiveScene().handle;
+
         private void Start()
         {
             SDGAdventure.SharedAudio.SharedAudioSettings.Preview(SDGAdventure.SharedAudio.SharedAudioSettings.Load());
@@ -58,6 +72,81 @@ namespace SDGAdventure.FrontEnd
             // R2: the entire START / Press Any Key screen has been retired.
             // Go directly to the actual main menu; nothing from the splash UI is displayed.
             ShowMainMenu();
+            if (gameObject.scene.handle == initialScene && gameObject.scene.path == OfficialFrontEndSession.ScenePath)
+            {
+                initialScene = -1;
+                PlayOpening("Opening/The_Last_Civilization_Opening", null);
+            }
+        }
+
+        private void PlayOpening(string resource, Action completed)
+        {
+            if (OpeningActive) return;
+            var overlay = new GameObject("Opening", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
+            overlay.transform.SetParent(transform, false);
+            var canvas = overlay.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = short.MaxValue;
+            var veil = new GameObject("Black", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            veil.transform.SetParent(overlay.transform, false);
+            veil.rectTransform.anchorMin = Vector2.zero;
+            veil.rectTransform.anchorMax = Vector2.one;
+            veil.rectTransform.offsetMin = veil.rectTransform.offsetMax = Vector2.zero;
+            veil.color = Color.black;
+            var player = new PassageCinematic();
+            if (!player.Begin(resource, veil.transform))
+            {
+                player.Dispose();
+                overlay.SetActive(false);
+                Destroy(overlay);
+                completed?.Invoke();
+                return;
+            }
+            opening = player;
+            openingOverlay = overlay;
+            previousLock = PlayerCursor.LockState;
+            previousVisible = Cursor.visible;
+            suspendedEvents = EventSystem.current;
+            if (suspendedEvents) suspendedEvents.enabled = false;
+            StartCoroutine(WaitForOpening(completed));
+        }
+
+        private IEnumerator WaitForOpening(Action completed)
+        {
+            while (opening.ContinuePlayback())
+            {
+                if (PlayerCursor.LockState != CursorLockMode.Locked) PlayerCursor.LockState = CursorLockMode.Locked;
+                if (Cursor.visible) Cursor.visible = false;
+                yield return null;
+            }
+            if (opening.Skipped)
+            {
+                // Keep the menu locked until the skip press has left this input frame.
+                opening.Dispose();
+                yield return null;
+            }
+            FinishOpening();
+            completed?.Invoke();
+        }
+
+        private void FinishOpening()
+        {
+            if (!OpeningActive) return;
+            opening.Dispose();
+            opening = null;
+            openingOverlay.SetActive(false);
+            Destroy(openingOverlay);
+            if (suspendedEvents) suspendedEvents.enabled = true;
+            suspendedEvents = null;
+            PlayerCursor.LockState = previousLock;
+            Cursor.visible = previousVisible;
+        }
+
+        private void OnDisable()
+        {
+            if (!OpeningActive) return;
+            StopAllCoroutines();
+            FinishOpening();
         }
 
         private void OnDestroy()
@@ -69,6 +158,7 @@ namespace SDGAdventure.FrontEnd
 
         private void Update()
         {
+            if (OpeningActive) return;
             if (controls && controls.OwnsEscape) return;
             // Defense against legacy UI events that accidentally enable the old splash.
             if (startScreen != null && startScreen.activeSelf)
@@ -99,6 +189,7 @@ namespace SDGAdventure.FrontEnd
         // Let the input module finish the move before establishing the first focus.
         private void LateUpdate()
         {
+            if (OpeningActive) return;
             if (!ConfirmingLaunch) return;
             if (focus.PointerTookOver()) navigatingOverwrite = false;
             if (focus.ReadNavigation(out _))
@@ -213,6 +304,7 @@ namespace SDGAdventure.FrontEnd
 
         public void ContinueGame()
         {
+            if (OpeningActive) return;
             // R2: the old implementation only changed scenes and never restored any slot.
             // Continue must go through the same validated record as the Save/Load UI.
             int slot = SDGSaveProgressRuntimeV1.NewestSlot();
@@ -231,18 +323,21 @@ namespace SDGAdventure.FrontEnd
 
         public void OpenLevelSelection()
         {
+            if (OpeningActive) return;
             CloseDialogs();
             if (levelsDialog != null) levelsDialog.SetActive(true);
         }
 
         public void OpenSettings()
         {
+            if (OpeningActive) return;
             CloseDialogs();
             if (settingsDialog != null) settingsDialog.SetActive(true);
         }
 
         public void OpenCredits()
         {
+            if (OpeningActive) return;
             CloseDialogs();
             if (creditsDialog != null) creditsDialog.SetActive(true);
         }
@@ -342,6 +437,7 @@ namespace SDGAdventure.FrontEnd
 
         private void LoadLevel(int index, bool newGame = false, Action<string> showError = null)
         {
+            if (OpeningActive) return;
             showError ??= ShowStatus;
             if (levelScenePaths == null || index < 0 || index >= levelScenePaths.Length
                 || string.IsNullOrEmpty(levelScenePaths[index]))
@@ -354,6 +450,13 @@ namespace SDGAdventure.FrontEnd
             if (ConfirmingLaunch) return;
             var consent = SDGSaveProgressRuntimeV1.SlotIdentity.ObserveAuto();
             void Launch()
+            {
+                if (OpeningActive) return;
+                if (index == 0 && gameObject.scene.path == OfficialFrontEndSession.ScenePath)
+                    PlayOpening("Opening/The_Last_Civilization_Level01_Opening", StartConfirmed);
+                else StartConfirmed();
+            }
+            void StartConfirmed()
             {
                 if (!SDGSaveProgressRuntimeV1.StartFresh(path, newGame, consent, out string error))
                 {

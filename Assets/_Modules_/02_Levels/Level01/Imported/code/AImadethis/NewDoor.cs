@@ -98,61 +98,59 @@ public class NewDoor : MonoBehaviour
 
 
 
-        float distance = Vector3.Distance(transform.position, playerCamera.position);
+        float sqrDist = (transform.position - playerCamera.position).sqrMagnitude;
 
-
-
-        if (distance <= interactionRange)
+        if (sqrDist <= interactionRange * interactionRange)
 
         {
 
-            Ray ray = new Ray(playerCamera.position, playerCamera.forward);
-
-            RaycastHit hit;
-
-
-
-            if (Physics.Raycast(ray, out hit, interactionRange) &&
-
-                hit.transform == transform &&
-
-                Level01Input.InteractPressed)
+            if (Level01Input.InteractPressed)
 
             {
 
-                FenceisInteracted = true;
+                Ray ray = new Ray(playerCamera.position, playerCamera.forward);
 
-                Debug.Log("成功與Door互動！");
+                RaycastHit hit;
 
+                if (Physics.Raycast(ray, out hit, interactionRange) &&
 
-
-                // 如果門目前沒有在移動，才執行開關門動作
-
-                if (!isMoving)
+                    hit.transform == transform)
 
                 {
 
-                    if (DoorOpen == false)
+                    FenceisInteracted = true;
+
+                    Debug.Log("成功與Door互動！");
+
+                    // 如果門目前沒有在移動，才執行開關門動作
+
+                    if (!isMoving)
 
                     {
 
-                        // 啟動開門協程
+                        if (DoorOpen == false)
 
-                        StartCoroutine(RotateDoors(openRDFRot, openLDFRot));
+                        {
 
-                        DoorOpen = true;
+                            // 啟動開門協程
 
-                    }
+                            StartCoroutine(RotateDoors(openRDFRot, openLDFRot));
 
-                    else
+                            DoorOpen = true;
 
-                    {
+                        }
 
-                        // 啟動關門協程
+                        else
 
-                        StartCoroutine(RotateDoors(closedRDFRot, closedLDFRot));
+                        {
 
-                        DoorOpen = false;
+                            // 啟動關門協程
+
+                            StartCoroutine(RotateDoors(closedRDFRot, closedLDFRot));
+
+                            DoorOpen = false;
+
+                        }
 
                     }
 

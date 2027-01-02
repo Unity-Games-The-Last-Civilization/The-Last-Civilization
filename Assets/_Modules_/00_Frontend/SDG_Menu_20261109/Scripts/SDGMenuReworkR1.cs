@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+using System.Runtime.InteropServices;
+#endif
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -973,10 +976,66 @@ namespace SDGAdventure.FrontEnd
             target.localScale = new Vector3(scale, scale, 1f);
         }
 
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        [StructLayout(LayoutKind.Sequential)]
+        struct WinRect { public int left, top, right, bottom; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct MonitorInfo { public int size; public WinRect monitor, work; public int flags; }
+        [DllImport("user32.dll")] static extern IntPtr GetActiveWindow();
+        [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out WinRect rect);
+        [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref Vector2Int origin);
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+        static IntPtr playerWindow;
+        static int measuredFrame = -1;
+        static Rect viewport;
+#endif
+        // Window decorations and the taskbar can hide part of a large window. Keep
+        // the requested render target and map the visible client back into Unity pixels.
+        internal static Rect VisibleViewport()
+        {
+            var screen = new Rect(0, 0, Screen.width, Screen.height);
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (Screen.fullScreenMode != FullScreenMode.Windowed) return screen;
+            if (measuredFrame == Time.frameCount) return viewport;
+            measuredFrame = Time.frameCount;
+            viewport = screen;
+            if (Application.isFocused) playerWindow = GetActiveWindow();
+            var info = new MonitorInfo { size = Marshal.SizeOf<MonitorInfo>() };
+            var origin = Vector2Int.zero;
+            if (playerWindow == IntPtr.Zero || !GetClientRect(playerWindow, out var client) ||
+                client.right <= 0 || client.bottom <= 0 || !ClientToScreen(playerWindow, ref origin) ||
+                !GetMonitorInfo(MonitorFromWindow(playerWindow, 2), ref info)) return screen;
+            var work = info.work;
+            float sx = screen.width / client.right;
+            float sy = screen.height / client.bottom;
+            var area = UnityEngine.Rect.MinMaxRect(Mathf.Max(0, (work.left - origin.x) * sx),
+                Mathf.Max(0, screen.height - (work.bottom - origin.y) * sy),
+                Mathf.Min(screen.width, (work.right - origin.x) * sx),
+                Mathf.Min(screen.height, screen.height - (work.top - origin.y) * sy));
+            // Ignore minimised windows or a mostly off-screen client during a drag.
+            if (area.width >= screen.width * .5f && area.height >= screen.height * .5f)
+                viewport = area;
+            return viewport;
+#else
+            return screen;
+#endif
+        }
+
+        private RectTransform versionOverlay;
+
         private void FitDialogsToScreen()
         {
             Canvas canvas = menu != null ? menu.GetComponentInParent<Canvas>() : null;
             float factor = canvas != null ? Mathf.Max(.1f, canvas.scaleFactor) : 1f;
+            Rect area = VisibleViewport();
+            Vector2 offset = (area.center - new Vector2(Screen.width, Screen.height) * .5f) / factor;
+            var contentRect = (RectTransform)mainContent;
+            contentRect.anchoredPosition = offset;
+            contentRect.localScale = Vector3.one * Mathf.Min(1f, Mathf.Min(area.width / 1920f, area.height / 1080f) / factor);
+            if (!versionOverlay) versionOverlay = menu.Find("SDG Version Overlay R2") as RectTransform;
+            if (versionOverlay) versionOverlay.offsetMin = area.min / factor;
             float width = Screen.width / factor;
             float height = Screen.height / factor;
             if (frontEnd.settingsDialog != null) FitToViewport(frontEnd.settingsDialog.transform as RectTransform, width, height);
@@ -991,6 +1050,7 @@ namespace SDGAdventure.FrontEnd
         private void LateUpdate()
         {
             if (!installed || frontEnd == null || frontEnd.mainMenuScreen == null) return;
+            if (frontEnd.OpeningActive) return;
             FitDialogsToScreen();
             if (circle != null && circle.activeSelf) circle.SetActive(false);
             // Original controller handles Escape before this component. Restore main menu

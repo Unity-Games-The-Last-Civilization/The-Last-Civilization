@@ -25,6 +25,7 @@ namespace SDGAdventure.FrontEnd
         public Button defaultsButton, backButton, applyButton;
 
         SDGSettingsDataV1 draft;
+        bool musicSelected;
         readonly List<Vector2Int> resolutions = new List<Vector2Int>();
         int selectedTab, resolutionIndex;
         internal SDGControlsR1 controls;
@@ -138,12 +139,16 @@ namespace SDGAdventure.FrontEnd
 
         internal void PreviewMenuMusic()
         {
-            if (CanSelectMenuMusic) SharedAudioGameIntegration.PreviewMenuMusic(draft.useAlternateMenuMusic);
+            if (!CanSelectMenuMusic) return;
+            musicSelected = true;
+            SharedAudioGameIntegration.PreviewMenuMusic(draft.useAlternateMenuMusic);
         }
 
         void OnEnable()
         {
             draft = SDGGameSettingsRuntimeV1.Load();
+            musicSelected = false;
+            if (CanSelectMenuMusic) draft.useAlternateMenuMusic = SharedAudioGameIntegration.MenuSelection;
             BuildResolutions();
             if (controls)
             {
@@ -160,7 +165,7 @@ namespace SDGAdventure.FrontEnd
             if (draft == null) return;
             SharedAudioSettings.Preview(SharedAudioSettings.Load());
             if (!CanSelectMenuMusic) return;
-            bool savedMenuMusic = SDGGameSettingsRuntimeV1.LoadMenuMusicSelection();
+            bool savedMenuMusic = SharedAudioGameIntegration.MenuSelection;
             if (draft.useAlternateMenuMusic != savedMenuMusic)
                 SharedAudioGameIntegration.PreviewMenuMusic(savedMenuMusic);
         }
@@ -228,9 +233,13 @@ namespace SDGAdventure.FrontEnd
         }
         internal void Save()
         {
-            SDGGameSettingsRuntimeV1.SaveAndApply(draft, CanSelectMenuMusic);
+            bool saveMusic = CanSelectMenuMusic && musicSelected;
+            SDGGameSettingsRuntimeV1.SaveAndApply(draft, saveMusic);
+            if (saveMusic) SharedAudioGameIntegration.ConfirmMenuSelection();
+            musicSelected = false;
             // Runtime keeps the instance passed to Apply. Subsequent edits need a separate draft.
             draft = SDGGameSettingsRuntimeV1.Load();
+            if (CanSelectMenuMusic) draft.useAlternateMenuMusic = SharedAudioGameIntegration.MenuSelection;
             BuildResolutions();
             Render();
             if (status != null) status.text = "設定已儲存，切換關卡後仍會保留";
@@ -240,7 +249,7 @@ namespace SDGAdventure.FrontEnd
             bool previousMenuMusic = draft.useAlternateMenuMusic;
             draft = new SDGSettingsDataV1
             {
-                useAlternateMenuMusic = !CanSelectMenuMusic && previousMenuMusic
+                useAlternateMenuMusic = CanSelectMenuMusic || previousMenuMusic
             };
             draft.fullscreen = Screen.fullScreen;
             draft.quality = QualitySettings.GetQualityLevel();

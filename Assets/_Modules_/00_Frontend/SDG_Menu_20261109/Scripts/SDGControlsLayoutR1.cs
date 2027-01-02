@@ -170,14 +170,18 @@ namespace SDGAdventure.FrontEnd
             }
         }
 
+        RectTransform sidebarSurface, sidebarFill;
+
         void Build()
         {
             gameObject.layer = transform.parent.gameObject.layer;
             // Keep modal input blocking while the host supplies the visible background.
             Picture(transform, null, -3000, -2000, 8000, 5000, Color.clear).raycastTarget = true;
-            Picture(transform, null, 0, 0, 405, 941, new Color(.025f,.025f,.025f,.94f));
+            // Extend only the paint behind the controls, never the hit targets.
+            sidebarSurface = Box(transform, "Sidebar background", 0, 0, 453, 941);
+            sidebarFill = Picture(sidebarSurface, null, 0, 0, 405, 941, new Color(.025f,.025f,.025f,.94f)).rectTransform;
             for (int i = 0; i < 16; i++)
-                Picture(transform, null, 405 + i * 3, 0, 3, 941, new Color(.025f,.025f,.025f,.94f * (16 - i) / 16));
+                Picture(sidebarSurface, null, 405 + i * 3, 0, 3, 941, new Color(.025f,.025f,.025f,.94f * (16 - i) / 16));
             Brand();
             // The front-end version overlay sits above the dialog in the main menu.
             if (returnToPause != null)
