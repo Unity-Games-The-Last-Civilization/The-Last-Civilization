@@ -132,10 +132,23 @@ namespace SDGAdventure.FrontEnd
             var canvas = GetComponentInParent<Canvas>().rootCanvas;
             float factor = canvas.scaleFactor * transform.parent.lossyScale.x / canvas.transform.lossyScale.x;
             var rect = (RectTransform)transform;
-            float scale = Mathf.Min(Screen.width / 1672f, Screen.height / 941f) / Mathf.Max(.001f, factor);
+            var screen = new Rect(0, 0, Screen.width, Screen.height);
+            Rect visible = returnToPause == null ? SDGMenuReworkR1.VisibleViewport() : screen;
+            float pixels = Mathf.Max(.001f, Mathf.Min(visible.width / 1672f, visible.height / 941f));
+            factor = Mathf.Max(.001f, factor);
+            float scale = pixels / factor;
             rect.localScale = Vector3.one * scale;
             rect.sizeDelta = new Vector2(1672, 941);
-            rect.anchoredPosition = Vector2.zero;
+            rect.anchoredPosition = (visible.center - screen.center) / factor;
+            if (returnToPause != null || !sidebarSurface) return;
+
+            // The design is centred in the visible client. Paint through to the actual edges.
+            float left = Mathf.Max(0f, visible.center.x / pixels - 836f);
+            float top = (screen.height - visible.center.y) / pixels - 470.5f;
+            sidebarSurface.anchoredPosition = new Vector2(0, top);
+            sidebarSurface.localScale = new Vector3(1, screen.height / (941f * pixels), 1);
+            sidebarFill.anchoredPosition = new Vector2(-left, 0);
+            sidebarFill.sizeDelta = new Vector2(405f + left, 941);
         }
 
         void Invert(bool enabledY)
